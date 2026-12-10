@@ -25,8 +25,7 @@ if ($Action.StartsWith('clone:')) {
     if ($project -eq 'stremio-core') { $url = 'https://github.com/Stremio/stremio-core.git' }
     $env:GIT_TERMINAL_PROMPT = '0'
     $env:GCM_INTERACTIVE = 'Never'
-    Write-Output "Cloning $url"
-    # Publish only completed clones. Interrupted clones never appear as installed.
+    # Publish only completed projects. Interrupted downloads never appear as installed.
     if ($project -eq 'stremio-tv-tools') {
         New-Item -ItemType Directory -Path $staging | Out-Null
         Push-Location $staging
@@ -35,9 +34,28 @@ if ($Action.StartsWith('clone:')) {
             & npm install --no-audit --no-fund
             Check
         } finally { Pop-Location }
-    } else {
+    } elseif (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
+        Write-Output "Cloning $url"
         & git clone --progress --recurse-submodules -- $url $staging
         Check
+    } else {
+        # HEAD follows the default branch, including repositories that still use master.
+        $archiveUrl = $url.Substring(0, $url.Length - 4) + '/archive/HEAD.zip'
+        $archive = $staging + '.zip'
+        Write-Output "Git not found. Downloading $archiveUrl"
+        Invoke-WebRequest -Uri $archiveUrl -OutFile $archive
+        Expand-Archive -LiteralPath $archive -DestinationPath $staging
+        $entries = @(Get-ChildItem -LiteralPath $staging -Force)
+        if ($entries.Count -ne 1 -or !$entries[0].PSIsContainer) {
+            throw 'Unexpected repository archive layout'
+        }
+        # GitHub wraps the repository in one directory; publish its contents directly.
+        if (Test-Path -LiteralPath $destination) { throw "Destination already exists: $destination" }
+        [System.IO.Directory]::Move($entries[0].FullName, $destination)
+        [System.IO.Directory]::Delete($staging) # empty wrapper only
+        [System.IO.File]::Delete($archive)
+        Write-Output "Download completed: $destination"
+        exit 0
     }
     if (Test-Path -LiteralPath $destination) { throw "Destination already exists: $destination" }
     [System.IO.Directory]::Move($staging, $destination)

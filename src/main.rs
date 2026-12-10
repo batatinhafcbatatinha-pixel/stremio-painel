@@ -78,6 +78,7 @@ struct App {
     db: String,
     lg: bool,
     log_filter: String,
+    git_available: bool,
 }
 fn label(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color32) {
     ui.label(RichText::new(s.into()).size(size).color(color));
@@ -256,6 +257,11 @@ impl App {
             db: std::env::var("DATABASE_URI").unwrap_or_default(),
             lg: true,
             log_filter: String::new(),
+            git_available: Command::new("git")
+                .arg("--version")
+                .creation_flags(0x08000000)
+                .output()
+                .is_ok(),
         }
     }
     fn start(&mut self, key: &str) {
@@ -378,6 +384,8 @@ impl App {
                 ui,
                 if folder == "stremio-tv-tools" {
                     "Preparar"
+                } else if !self.git_available {
+                    "Baixar"
                 } else {
                     "Clonar"
                 },

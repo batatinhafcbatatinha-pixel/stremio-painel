@@ -23,6 +23,8 @@ Os builds completos e a instalação na TV dependem de SDKs e de um dispositivo 
 
 ## Projetos ausentes
 
-Use **Clonar** na lista de servidores ou em **Configurações → Projetos detectados**. O painel baixa os repositórios de `batatinhafcbatatinha-pixel`, incluindo seus forks. `stremio-core` usa `Stremio/stremio-core`; para `stremio-tv-tools`, **Preparar** cria o pacote local e instala as ferramentas npm. Git é necessário para clonar e Node.js/npm para preparar ferramentas.
+Use **Clonar** na lista de servidores ou em **Configurações → Projetos detectados**. Quando o Git não está instalado, o botão muda para **Baixar** e o painel baixa e extrai o ZIP da branch padrão do repositório. Com Git instalado, continua clonando com submódulos. O painel baixa os repositórios de `batatinhafcbatatinha-pixel`, incluindo seus forks. `stremio-core` usa `Stremio/stremio-core`; para `stremio-tv-tools`, **Preparar** cria o pacote local e instala as ferramentas npm. Node.js/npm é necessário para preparar ferramentas.
+
+O download ZIP não inclui histórico Git nem o conteúdo de submódulos; projetos que dependem deles podem precisar de preparação adicional. A detecção do botão acontece ao abrir o painel.
 
 Acompanhe a operação em **Atividade**. Pastas existentes nunca são substituídas. O projeto fica disponível somente após a conclusão; uma operação interrompida pode deixar uma pasta temporária `.clone-*` no workspace.
