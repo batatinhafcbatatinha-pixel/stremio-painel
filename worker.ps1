@@ -10,6 +10,40 @@ function Frontend {
         & npx --yes $pm install --frozen-lockfile; Check
     }
 }
+# Only known projects can be cloned; never derive paths from arbitrary input.
+if ($Action.StartsWith('clone:')) {
+    $project = $Action.Substring(6)
+    $projects = @('stremio-tv', 'stremio-web', 'torrentio-scraper',
+        'stremio-subgen', 'tv-2008-2016', 'stremio-mobile',
+        'stremio-livetv', 'Dublantio', 'stremio-shell-ng', 'stremio-core', 'stremio-tv-tools')
+    if ($project -cnotin $projects) { throw 'Unknown clone project' }
+    $destination = Join-Path $Root $project
+    if (Test-Path -LiteralPath $destination) { throw "Destination already exists: $destination" }
+    if (!(Test-Path -LiteralPath $Root -PathType Container)) { throw 'Workspace does not exist' }
+    $staging = Join-Path $Root ('.clone-' + $project + '-' + [guid]::NewGuid().ToString('N'))
+    $url = "https://github.com/batatinhafcbatatinha-pixel/$project.git"
+    if ($project -eq 'stremio-core') { $url = 'https://github.com/Stremio/stremio-core.git' }
+    $env:GIT_TERMINAL_PROMPT = '0'
+    $env:GCM_INTERACTIVE = 'Never'
+    Write-Output "Cloning $url"
+    # Publish only completed clones. Interrupted clones never appear as installed.
+    if ($project -eq 'stremio-tv-tools') {
+        New-Item -ItemType Directory -Path $staging | Out-Null
+        Push-Location $staging
+        try {
+            '{"private":true,"dependencies":{"@webos-tools/cli":"^3.2.6","puppeteer-core":"^26.0.0","ws":"^8.23.1"}}' | Set-Content -LiteralPath package.json -Encoding utf8
+            & npm install --no-audit --no-fund
+            Check
+        } finally { Pop-Location }
+    } else {
+        & git clone --progress --recurse-submodules -- $url $staging
+        Check
+    }
+    if (Test-Path -LiteralPath $destination) { throw "Destination already exists: $destination" }
+    [System.IO.Directory]::Move($staging, $destination)
+    Write-Output "Clone completed: $destination"
+    exit 0
+}
 switch ($Action) {
  'Dublantio' { Go Dublantio; $env:PORT='7001'; if (!(Test-Path node_modules/express)) { npm ci; Check }; node server.js; Check }
  'Torrentio' { Go torrentio-scraper/addon; if (!$env:DATABASE_URI) { throw 'DATABASE_URI required' }; $env:PORT='7000'; $env:STATIC_DIR='static'; cargo run --release -p torrentio-addon; Check }

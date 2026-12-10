@@ -20,3 +20,9 @@ Na aba Configurações, escolha a pasta que contém os 11 checkouts. Por padrão
 O painel usa Windows Job Objects para encerrar as árvores de processos iniciadas por ele. PowerShell 7 e as ferramentas exigidas pelos checkouts são necessários para executar as tarefas. Os serviços Python continuam precisando do próprio ambiente Python.
 
 Os builds completos e a instalação na TV dependem de SDKs e de um dispositivo disponível.
+
+## Projetos ausentes
+
+Use **Clonar** na lista de servidores ou em **Configurações → Projetos detectados**. O painel baixa os repositórios de `batatinhafcbatatinha-pixel`, incluindo seus forks. `stremio-core` usa `Stremio/stremio-core`; para `stremio-tv-tools`, **Preparar** cria o pacote local e instala as ferramentas npm. Git é necessário para clonar e Node.js/npm para preparar ferramentas.
+
+Acompanhe a operação em **Atividade**. Pastas existentes nunca são substituídas. O projeto fica disponível somente após a conclusão; uma operação interrompida pode deixar uma pasta temporária `.clone-*` no workspace.

@@ -369,6 +369,26 @@ impl App {
         self.states.insert(key.into(), "Parado".into());
         self.logs.push(format!("[{key}] Encerrado."));
     }
+    fn clone_control(&mut self, ui: &mut Ui, folder: &str) {
+        let key = format!("clone:{folder}");
+        if self.jobs.contains_key(&key) {
+            label(ui, "Preparando...", 13., PURPLE);
+        } else {
+            if small(
+                ui,
+                if folder == "stremio-tv-tools" {
+                    "Preparar"
+                } else {
+                    "Clonar"
+                },
+            ) {
+                self.start(&key);
+            }
+            if self.states.get(&key).is_some_and(|s| s == "Falhou") {
+                label(ui, "Falhou: veja Atividade", 12., Color32::LIGHT_RED);
+            }
+        }
+    }
     fn controls(&mut self, ui: &mut Ui, key: &str) {
         let active = self.jobs.contains_key(key);
         if active {
@@ -515,7 +535,7 @@ impl eframe::App for App {
                                 Frame::new().fill(Color32::from_rgb(48,40,77)).corner_radius(10).inner_margin(10).show(ui,|ui|{label(ui,&k[..1],20.,PURPLE);});
                                 ui.vertical(|ui|{label(ui,k,17.,INK);label(ui,format!("Porta {port}"),12.,MUTED);});
                                 ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                                    if self.root.join(folder).is_dir(){self.controls(ui,k)}else{label(ui,"Ausente",13.,MUTED);}
+                                    if self.root.join(folder).is_dir(){self.controls(ui,k)}else{self.clone_control(ui,folder);}
                                     let(s,c)=self.status(k);status_badge(ui,s,c);
                                 });
                             });ui.add_space(6.);label(ui,desc,13.,MUTED);});ui.add_space(9.);
@@ -553,7 +573,7 @@ impl eframe::App for App {
                     3=>{
                         heading(ui,"Configurações","Mantenha os checkouts e serviços organizados.");
                         card(ui,|ui|{label(ui,"Workspace",20.,INK);label(ui,self.root.display().to_string(),14.,MUTED);ui.add_space(10.);if self.jobs.is_empty()&&small(ui,"Escolher pasta"){if let Some(p)=rfd::FileDialog::new().set_directory(&self.root).pick_folder(){self.root=p;}}ui.add_space(20.);label(ui,"Torrentio / DATABASE_URI",14.,INK);input(ui,&mut self.db,"postgresql://...",true);});
-                        ui.add_space(14.);card(ui,|ui|{label(ui,"Projetos detectados",20.,INK);ui.add_space(12.);for p in PROJECTS{ui.horizontal(|ui|{let ok=self.root.join(p).is_dir();status_badge(ui,if ok{"OK"}else{"Ausente"},if ok{GREEN}else{MUTED});label(ui,p,14.,INK);});}});
+                        ui.add_space(14.);card(ui,|ui|{label(ui,"Projetos detectados",20.,INK);ui.add_space(12.);for p in PROJECTS{ui.horizontal(|ui|{let ok=self.root.join(p).is_dir();status_badge(ui,if ok{"OK"}else{"Ausente"},if ok{GREEN}else{MUTED});label(ui,p,14.,INK);if !ok{self.clone_control(ui,p);}});}});
                     },
                     _=>{
                         heading(ui,"Atividade","Acompanhe os logs de todos os serviços e operações.");
