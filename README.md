@@ -1,22 +1,22 @@
-# Painel Stremio
+# Stremio Control Center
 
-Aplicativo desktop para Windows, em Python 3.12+ com Tkinter, que gerencia os checkouts locais do fork.
+Painel desktop nativo para Windows construído em Rust com egui. O executável incorpora o worker PowerShell; Python não é necessário para abrir o painel.
 
-## Como usar
+## Compilar e abrir
 
-Execute `pythonw Painel.pyw` ou abra o arquivo Painel.pyw. Escolha a pasta que contém os projetos (por exemplo, A:\Projetos).
+```powershell
+cargo build --release
+.\target\release\stremio-painel.exe
+```
 
-- **Servidores:** inicie e pare individualmente Dublantio, Torrentio, Subgen, Live TV e TV 2008-2016. Torrentio requer uma DATABASE_URI PostgreSQL.
-- **Instalar na TV:** escolha LG webOS ou Samsung Tizen, informe o IP e, para LG, o código do Developer Mode. Para Samsung, configure o SDK, certificados e perfil de assinatura.
-- **Gerar pacotes:** compila APKs Android e ZIP portátil Windows pelos scripts dos projetos locais.
-- O painel mostra logs e encerra as árvores de processos que iniciou ao fechar.
+Na aba Configurações, escolha a pasta que contém os 11 checkouts. Por padrão o painel usa A:\Projetos ou a variável STREMIO_ROOT.
 
-## Requisitos
+- Visão geral: monitoramento de cinco serviços com início/parada e status de porta.
+- Instalar na TV: LG webOS (IPv4 e código Developer Mode) ou Samsung Tizen (IPv4 e perfil de assinatura).
+- Gerar pacotes: APK Android e ZIP portátil Windows.
+- Atividade: logs das operações.
+- Torrentio: informe DATABASE_URI em Configurações.
 
-Python com Tkinter, Node.js/npm, Rust/Cargo, PowerShell 7, Android SDK/JDK e SDK da TV, conforme a operação. Os projetos precisam estar disponíveis localmente com os nomes esperados. O painel não fornece credenciais nem conteúdo audiovisual.
+O painel usa Windows Job Objects para encerrar as árvores de processos iniciadas por ele. PowerShell 7 e as ferramentas exigidas pelos checkouts são necessários para executar as tarefas. Os serviços Python continuam precisando do próprio ambiente Python.
 
-## Testes
-
-`python -m unittest discover -v`
-
-Os builds completos e a instalação física na TV dependem dos SDKs, credenciais e dispositivo.
+Os builds completos e a instalação na TV dependem de SDKs e de um dispositivo disponível.

@@ -1,0 +1,9 @@
+[package]
+name = "stremio-painel"
+version = "0.2.0"
+edition = "2021"
+
+[dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow"] }
+rfd = "0.15.4"
+winapi = { version = "0.3.9", features = ["jobapi2", "handleapi", "winnt"] }
