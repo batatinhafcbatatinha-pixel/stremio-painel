@@ -3,3 +3,9 @@ __pycache__/
 .env
 .venv/
 target/
+
+debug/
+**/*.rs.bk
+*.pdb
+**/mutants.out*/
+rustc-ice-*.txt
