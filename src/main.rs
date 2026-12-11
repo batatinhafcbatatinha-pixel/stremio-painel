@@ -2,6 +2,7 @@
 use eframe::egui::*;
 mod process_logs;
 mod stremio_account;
+mod ui;
 use std::collections::HashSet;
 use std::{
     collections::HashMap,
@@ -12,6 +13,7 @@ use std::{
     sync::mpsc,
     time::Duration,
 };
+use ui::*;
 use winapi::um::{handleapi::CloseHandle, jobapi2::*, winnt::*};
 const SERVICES: [(&str, &str, u16, &str); 5] = [
     (
@@ -48,11 +50,45 @@ const PROJECTS: [&str; 11] = [
     "Dublantio",
     "stremio-shell-ng",
 ];
-const BG: Color32 = Color32::from_rgb(15, 17, 24);
-const CARD: Color32 = Color32::from_rgb(24, 27, 37);
-const MUTED: Color32 = Color32::from_rgb(166, 173, 190);
-const PURPLE: Color32 = Color32::from_rgb(155, 130, 255);
-const GREEN: Color32 = Color32::from_rgb(76, 221, 166);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Overview,
+    Tv,
+    Packages,
+    Account,
+    Settings,
+    Activity,
+}
+impl Page {
+    const ALL: [Page; 6] = [
+        Page::Overview,
+        Page::Tv,
+        Page::Packages,
+        Page::Account,
+        Page::Settings,
+        Page::Activity,
+    ];
+    fn title(self) -> &'static str {
+        match self {
+            Page::Overview => "Visão geral",
+            Page::Tv => "Instalar na TV",
+            Page::Packages => "Gerar pacotes",
+            Page::Account => "Conta Stremio",
+            Page::Settings => "Configurações",
+            Page::Activity => "Atividade",
+        }
+    }
+    fn icon(self) -> Icon {
+        match self {
+            Page::Overview => Icon::Grid,
+            Page::Tv => Icon::Tv,
+            Page::Packages => Icon::Package,
+            Page::Account => Icon::User,
+            Page::Settings => Icon::Gear,
+            Page::Activity => Icon::List,
+        }
+    }
+}
 struct Job {
     child: Child,
     handle: HANDLE,
@@ -83,7 +119,7 @@ struct App {
     account_tx: mpsc::Sender<AccountEvent>,
     account_rx: mpsc::Receiver<AccountEvent>,
     root: PathBuf,
-    page: usize,
+    page: Page,
     jobs: HashMap<String, Job>,
     states: HashMap<String, String>,
     logs: Vec<String>,
@@ -97,162 +133,17 @@ struct App {
     log_filter: String,
     git_available: bool,
 }
-fn label(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color32) {
-    ui.label(RichText::new(s.into()).size(size).color(color));
+fn valid_ipv4(s: &str) -> bool {
+    s.trim()
+        .parse::<std::net::Ipv4Addr>()
+        .is_ok_and(|ip| !ip.is_loopback() && !ip.is_unspecified())
 }
-const LINE: Color32 = Color32::from_rgb(45, 49, 64);
-const FIELD: Color32 = Color32::from_rgb(15, 18, 28);
-const INK: Color32 = Color32::from_rgb(241, 243, 250);
-const BRAND: Color32 = Color32::from_rgb(112, 88, 230);
-fn heading(ui: &mut Ui, title: &str, sub: &str) {
-    label(ui, title, 32., INK);
-    label(ui, sub, 15., MUTED);
-    ui.add_space(24.);
+/// Mesmas regras que o worker aplica ao código da LG e ao perfil Tizen.
+fn valid_lg_code(s: &str) -> bool {
+    s.len() == 6 && s.chars().all(|c| c.is_ascii_alphanumeric())
 }
-fn card(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
-    let w = ui.available_width();
-    Frame::new()
-        .fill(CARD)
-        .corner_radius(16)
-        .inner_margin(20)
-        .stroke(Stroke::new(1_f32, LINE))
-        .show(ui, |ui| {
-            ui.set_width((w - 42.).max(100.));
-            f(ui);
-        });
-}
-fn action(ui: &mut Ui, t: &str, color: Color32, w: f32) -> bool {
-    ui.add_sized(
-        [w, 40.],
-        Button::new(RichText::new(t).size(14.).strong().color(INK))
-            .fill(color)
-            .stroke(Stroke::NONE)
-            .corner_radius(9),
-    )
-    .clicked()
-}
-fn button(ui: &mut Ui, t: &str, color: Color32) -> bool {
-    action(ui, t, color, 112.)
-}
-fn small(ui: &mut Ui, t: &str) -> bool {
-    action(ui, t, Color32::from_rgb(42, 46, 62), 126.)
-}
-fn input(ui: &mut Ui, value: &mut String, hint: &str, password: bool) {
-    ui.add_sized(
-        [ui.available_width(), 42.],
-        TextEdit::singleline(value)
-            .hint_text(RichText::new(hint).color(MUTED))
-            .password(password)
-            .text_color(INK)
-            .background_color(FIELD)
-            .margin(vec2(12., 10.)),
-    );
-}
-fn status_badge(ui: &mut Ui, s: &str, c: Color32) {
-    Frame::new()
-        .fill(c.gamma_multiply(0.13))
-        .corner_radius(20)
-        .inner_margin(Margin::symmetric(10, 6))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(7., 7.), Sense::hover());
-                ui.painter().circle_filled(r.center(), 3.5, c);
-                label(ui, s, 12., c);
-            });
-        });
-}
-fn icon(ui: &mut Ui, index: usize, color: Color32) {
-    let (r, _) = ui.allocate_exact_size(vec2(22., 22.), Sense::hover());
-    let p = ui.painter();
-    let x = r.min.x;
-    let y = r.min.y;
-    let st = Stroke::new(1.7_f32, color);
-    let pt = |a: f32, b: f32| pos2(x + a, y + b);
-    match index {
-        0 => {
-            for (a, b) in [(2., 2.), (12., 2.), (2., 12.), (12., 12.)] {
-                p.rect_stroke(
-                    Rect::from_min_size(pt(a, b), vec2(7., 7.)),
-                    2,
-                    st,
-                    StrokeKind::Inside,
-                );
-            }
-        }
-        1 => {
-            p.rect_stroke(
-                Rect::from_min_size(pt(2., 3.), vec2(18., 13.)),
-                3,
-                st,
-                StrokeKind::Inside,
-            );
-            p.line_segment([pt(7., 20.), pt(15., 20.)], st);
-            p.line_segment([pt(11., 16.), pt(11., 20.)], st);
-        }
-        2 => {
-            p.rect_stroke(
-                Rect::from_min_size(pt(3., 4.), vec2(16., 15.)),
-                2,
-                st,
-                StrokeKind::Inside,
-            );
-            p.line_segment([pt(3., 8.), pt(19., 8.)], st);
-            p.line_segment([pt(11., 9.), pt(11., 15.)], st);
-            p.line_segment([pt(8., 12.), pt(11., 15.)], st);
-            p.line_segment([pt(14., 12.), pt(11., 15.)], st);
-        }
-        3 => {
-            p.circle_stroke(pt(11., 11.), 7., st);
-            p.circle_stroke(pt(11., 11.), 3., st);
-            for a in 0..8 {
-                let t = a as f32 * std::f32::consts::TAU / 8.;
-                let d = vec2(t.cos(), t.sin());
-                p.line_segment([pt(11., 11.) + d * 7., pt(11., 11.) + d * 10.], st);
-            }
-        }
-        _ => {
-            for i in 0..3 {
-                let a = 5. + i as f32 * 6.;
-                p.line_segment([pt(7., a), pt(20., a)], st);
-                p.circle_filled(pt(3., a), 1.5, color);
-            }
-        }
-    }
-}
-fn nav_item(ui: &mut Ui, index: usize, title: &str, selected: bool) -> bool {
-    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 46.), Sense::click());
-    let bg = if selected {
-        Color32::from_rgb(54, 44, 96)
-    } else if response.hovered() {
-        Color32::from_rgb(35, 39, 52)
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter().rect_filled(r, 9, bg);
-    if selected {
-        ui.painter().rect_filled(
-            Rect::from_min_size(r.min + vec2(0., 9.), vec2(3., 28.)),
-            2,
-            PURPLE,
-        );
-    }
-    ui.scope_builder(
-        UiBuilder::new()
-            .max_rect(r.shrink2(vec2(13., 0.)))
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            icon(ui, index, if selected { PURPLE } else { MUTED });
-            ui.add_space(6.);
-            ui.label(
-                RichText::new(title)
-                    .size(15.)
-                    .color(if selected { INK } else { MUTED })
-                    .strong(),
-            );
-        },
-    );
-    // The outer hit target keeps both the text and vector icon clickable.
-    response.clicked()
+fn valid_profile(s: &str) -> bool {
+    s.chars().all(|c| c.is_alphanumeric() || " _.-".contains(c))
 }
 impl App {
     fn login_account(&mut self) {
@@ -318,43 +209,6 @@ impl App {
             }
         }
     }
-    fn account_ui(&mut self, ui: &mut Ui) {
-        card(ui, |ui| {
-            label(ui, "Conta Stremio", 22., INK);
-            label(ui, &self.account_status, 14., MUTED);
-            if self.auth_key.is_none() {
-                label(ui, "E-mail", 14., INK);
-                input(ui, &mut self.email, "E-mail", false);
-                label(ui, "Senha", 14., INK);
-                input(ui, &mut self.password, "Senha", true);
-                if self.login_pending { ui.spinner(); }
-                else if action(ui, "Conectar conta", BRAND, 180.) { self.login_account(); }
-            } else if self.sync_pending.is_empty() && small(ui, "Desconectar") {
-                match stremio_account::logout() {
-                    Ok(()) => { self.auth_key = None; self.account_status = "Desconectado".into(); self.addon_states.clear(); }
-                    Err(e) => self.account_status = e,
-                }
-            }
-            ui.separator();
-            label(ui, "IPv4 do servidor", 14., INK);
-            input(ui, &mut self.host, "192.168.1.100", false);
-            if small(ui, "Detectar IP") {
-                match stremio_account::local_ip() { Ok(ip) => self.host = ip, Err(e) => self.account_status = e }
-            }
-            ui.checkbox(&mut self.auto_install, "Instalar addons automaticamente ao iniciar");
-            for (name, _, port, _) in SERVICES {
-                ui.horizontal(|ui| {
-                    label(ui, format!("{name} · {port}"), 14., INK);
-                    let state = self.addon_states.get(name).map(String::as_str).unwrap_or("Não verificado");
-                    status_badge(ui, state, if state == "Instalado" { GREEN } else { MUTED });
-                });
-            }
-            if self.auth_key.is_some() {
-                if action(ui, "Iniciar e instalar todos", BRAND, ui.available_width()) { self.start_all(true); }
-                if action(ui, "Sincronizar servidores online", BRAND, ui.available_width()) { self.sync_all(); }
-            }
-        });
-    }
     fn new() -> Self {
         let (tx, rx) = mpsc::channel();
         let (account_tx, account_rx) = mpsc::channel();
@@ -376,7 +230,7 @@ impl App {
             account_tx,
             account_rx,
             root,
-            page: 0,
+            page: Page::Overview,
             jobs: HashMap::new(),
             states: HashMap::new(),
             logs: vec!["Painel pronto. Escolha uma operação.".into()],
@@ -503,62 +357,587 @@ impl App {
         self.states.insert(key.into(), "Parado".into());
         self.logs.push(format!("[{key}] Encerrado."));
     }
-    fn clone_control(&mut self, ui: &mut Ui, folder: &str) {
-        let key = format!("clone:{folder}");
-        if self.jobs.contains_key(&key) {
-            label(ui, "Preparando...", 13., PURPLE);
-        } else {
-            if small(
-                ui,
-                if folder == "stremio-tv-tools" {
-                    "Preparar"
-                } else if !self.git_available {
-                    "Baixar"
-                } else {
-                    "Clonar"
-                },
-            ) {
-                self.start(&key);
-            }
-            if self.states.get(&key).is_some_and(|s| s == "Falhou") {
-                label(ui, "Falhou: veja Atividade", 12., Color32::LIGHT_RED);
+    fn is_running(&self, key: &str) -> bool {
+        self.jobs.contains_key(key)
+    }
+    fn online_count(&self) -> usize {
+        SERVICES
+            .iter()
+            .filter(|s| self.states.get(s.0).map(String::as_str) == Some("Online"))
+            .count()
+    }
+    fn stop_all(&mut self) {
+        for (name, _, _, _) in SERVICES {
+            if self.is_running(name) {
+                self.stop(name);
             }
         }
     }
-    fn controls(&mut self, ui: &mut Ui, key: &str) {
-        let active = self.jobs.contains_key(key);
-        if active {
-            if button(ui, "Parar", Color32::from_rgb(111, 48, 73)) {
+    fn clone_control(&mut self, ui: &mut Ui, folder: &str) {
+        let key = format!("clone:{folder}");
+        if self.is_running(&key) {
+            ui.spinner();
+            text(ui, "Preparando…", SMALL, PURPLE);
+            return;
+        }
+        let label = if folder == "stremio-tv-tools" {
+            "Preparar"
+        } else if !self.git_available {
+            "Baixar"
+        } else {
+            "Clonar"
+        };
+        if button_ex(ui, label, Tone::Secondary, 96., None).clicked() {
+            self.start(&key);
+        }
+        if self.states.get(&key).is_some_and(|s| s == "Falhou") {
+            text(ui, "Falhou: veja Atividade", CAPTION, RED);
+        }
+    }
+    /// Botão principal de um serviço ou tarefa (iniciar, instalar, compilar ou parar).
+    fn controls(&mut self, ui: &mut Ui, key: &str, disabled: Option<&str>) {
+        if self.is_running(key) {
+            if button_ex(ui, "Parar", Tone::Danger, 96., None).clicked() {
                 self.stop(key)
             }
-        } else if button(
-            ui,
-            if key == "tv" {
-                "Instalar"
-            } else if key == "apk" || key == "zip" {
-                "Compilar"
-            } else {
-                "Iniciar"
-            },
-            Color32::from_rgb(100, 76, 206),
-        ) {
-            self.start(key)
+        } else {
+            let label = match key {
+                "tv" => "Instalar",
+                "apk" | "zip" => "Compilar",
+                _ => "Iniciar",
+            };
+            if button_ex(ui, label, Tone::Primary, 96., disabled).clicked() {
+                self.start(key)
+            }
         }
     }
     fn status(&self, key: &str) -> (&str, Color32) {
         let s = self.states.get(key).map(String::as_str).unwrap_or("Parado");
-        (
-            s,
-            if s == "Online" || s == "Concluído" {
-                GREEN
-            } else if s == "Executando" {
-                PURPLE
-            } else if s == "Falhou" {
-                Color32::LIGHT_RED
+        let c = match s {
+            "Online" | "Concluído" => GREEN,
+            "Executando" => PURPLE,
+            "Falhou" => RED,
+            _ => MUTED,
+        };
+        (s, c)
+    }
+    fn sidebar(&mut self, ctx: &Context) {
+        let online = self.online_count();
+        SidePanel::left("nav")
+            .exact_width(240.)
+            .resizable(false)
+            .frame(Frame::new().fill(SIDEBAR).inner_margin(18))
+            .show(ctx, |ui| {
+                ui.add_space(14.);
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(42., 42.), Sense::hover());
+                    ui.painter().rect_filled(r, 12, BRAND);
+                    ui.painter().add(Shape::convex_polygon(
+                        vec![
+                            r.center() + vec2(-7., -10.),
+                            r.center() + vec2(11., 0.),
+                            r.center() + vec2(-7., 10.),
+                        ],
+                        INK,
+                        Stroke::NONE,
+                    ));
+                    ui.vertical(|ui| {
+                        text(ui, "Stremio", 21., INK);
+                        text(ui, "CONTROL CENTER", 11., MUTED);
+                    });
+                });
+                ui.add_space(32.);
+                text(ui, "  MENU", CAPTION, MUTED);
+                ui.add_space(8.);
+                for page in Page::ALL {
+                    let trailing = match page {
+                        Page::Overview if online > 0 => Some((format!("{online}/5"), GREEN)),
+                        Page::Account if self.auth_key.is_some() => Some((String::new(), GREEN)),
+                        _ => None,
+                    };
+                    if nav_item(ui, page.icon(), page.title(), self.page == page, trailing) {
+                        self.page = page;
+                    }
+                    ui.add_space(4.);
+                }
+                ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                    text(ui, concat!("v", env!("CARGO_PKG_VERSION"), " · Windows"), CAPTION, MUTED);
+                    ui.add_space(2.);
+                    let running = self.jobs.len();
+                    text(
+                        ui,
+                        match running {
+                            0 => "Nenhum processo em execução".to_owned(),
+                            1 => "1 processo em execução".to_owned(),
+                            n => format!("{n} processos em execução"),
+                        },
+                        CAPTION,
+                        MUTED,
+                    );
+                    ui.horizontal(|ui| {
+                        let c = if online > 0 { GREEN } else { MUTED };
+                        let (r, _) = ui.allocate_exact_size(vec2(10., 10.), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 4., c);
+                        text(ui, format!("{online} de 5 servidores online"), SMALL, c);
+                    });
+                    ui.add_space(4.);
+                    ui.separator();
+                });
+            });
+    }
+    fn overview_page(&mut self, ui: &mut Ui) {
+        page_header(ui, "Visão geral", "Gerencie seu ecossistema Stremio em um só lugar.");
+        let found = PROJECTS.iter().filter(|p| self.root.join(p).is_dir()).count();
+        let online = self.online_count();
+        let running = self.jobs.len();
+        ui.columns(3, |cols| {
+            stat_card(&mut cols[0], "PROJETOS", &format!("{found}/11"), "checkouts encontrados", PURPLE);
+            stat_card(&mut cols[1], "ONLINE", &format!("{online}/5"), "servidores respondendo", GREEN);
+            stat_card(&mut cols[2], "EM EXECUÇÃO", &running.to_string(), "processos do painel", BLUE);
+        });
+        if found < PROJECTS.len() {
+            ui.add_space(14.);
+            card_accent(ui, AMBER, |ui| {
+                text(ui, "Seu workspace está incompleto", 16., INK);
+                text(
+                    ui,
+                    format!(
+                        "{} de 11 checkouts não estão em {}. Escolha outra pasta ou clone os que faltam.",
+                        PROJECTS.len() - found,
+                        self.root.display()
+                    ),
+                    SMALL,
+                    MUTED,
+                );
+                ui.add_space(10.);
+                if button(ui, "Abrir configurações", Tone::Secondary).clicked() {
+                    self.page = Page::Settings;
+                }
+            });
+        }
+        ui.add_space(26.);
+        let any_running = SERVICES.iter().any(|s| self.is_running(s.0));
+        let all_running = SERVICES
+            .iter()
+            .filter(|s| self.root.join(s.1).is_dir())
+            .all(|s| self.is_running(s.0));
+        section(ui, "Servidores", "Inicie e pare os addons de forma independente.", |ui| {
+            let stop_reason = (!any_running).then_some("Nenhum servidor em execução");
+            if button_ex(ui, "Parar todos", Tone::Danger, 0., stop_reason).clicked() {
+                self.stop_all();
+            }
+            let start_reason = all_running.then_some("Todos os servidores já estão em execução");
+            if button_ex(ui, "Iniciar todos", Tone::Primary, 0., start_reason).clicked() {
+                self.start_all(false);
+            }
+        });
+        for (k, folder, port, desc) in SERVICES {
+            let present = self.root.join(folder).is_dir();
+            let (s, c) = if present { self.status(k) } else { ("Ausente", AMBER) };
+            let (s, c) = (s.to_owned(), c);
+            card_accent(ui, if present { c } else { AMBER }, |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if present {
+                            self.controls(ui, k, None);
+                        } else {
+                            self.clone_control(ui, folder);
+                        }
+                        badge(ui, &s, c);
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            Frame::new()
+                                .fill(Color32::from_rgb(48, 40, 77))
+                                .corner_radius(10)
+                                .inner_margin(Margin::symmetric(12, 8))
+                                .show(ui, |ui| {
+                                    text(ui, &k[..1], 18., PURPLE);
+                                });
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    text(ui, k, 16., INK);
+                                    text(ui, format!("· porta {port}"), SMALL, MUTED);
+                                });
+                                text_truncated(ui, desc, SMALL, MUTED);
+                            });
+                        });
+                    });
+                });
+            });
+            ui.add_space(8.);
+        }
+    }
+    /// Motivo para não instalar ainda, ou `None` quando o formulário está pronto.
+    fn tv_blocker(&self) -> Option<&'static str> {
+        if !valid_ipv4(&self.ip) {
+            Some("Informe o IPv4 da TV")
+        } else if self.lg && !self.code.is_empty() && !valid_lg_code(&self.code) {
+            Some("Corrija o código do Developer Mode")
+        } else if !self.lg && !valid_profile(&self.profile) {
+            Some("Corrija o nome do perfil de assinatura")
+        } else {
+            None
+        }
+    }
+    fn tv_page(&mut self, ui: &mut Ui) {
+        page_header(ui, "Instalar na TV", "Envie o seu fork para a televisão pela rede local.");
+        let busy = self.is_running("tv");
+        card(ui, |ui| {
+            text(ui, "1 · Plataforma", H2, INK);
+            text(ui, "Selecione o sistema operacional da sua TV.", SMALL, MUTED);
+            ui.add_space(14.);
+            ui.add_enabled_ui(!busy, |ui| {
+                ui.columns(2, |cols| {
+                    if option_tile(&mut cols[0], "LG webOS", "Pacote IPK", self.lg).clicked() {
+                        self.lg = true;
+                    }
+                    if option_tile(&mut cols[1], "Samsung Tizen", "Pacote WGT", !self.lg).clicked() {
+                        self.lg = false;
+                    }
+                });
+            });
+        });
+        ui.add_space(14.);
+        card(ui, |ui| {
+            text(ui, "2 · Conexão", H2, INK);
+            ui.add_space(12.);
+            field_label(ui, "Endereço IPv4 da TV");
+            input(ui, &mut self.ip, "192.168.1.100", false);
+            if !self.ip.trim().is_empty() && !valid_ipv4(&self.ip) {
+                field_note(ui, "Use um IPv4 da rede local, como 192.168.1.50.", RED);
+            }
+            ui.add_space(12.);
+            if self.lg {
+                field_label(ui, "Código do Developer Mode");
+                input(ui, &mut self.code, "6 letras ou números", true);
+                if !self.code.is_empty() && !valid_lg_code(&self.code) {
+                    field_note(ui, "O código tem exatamente 6 letras ou números.", RED);
+                } else {
+                    field_note(ui, "Só é pedido no primeiro pareamento com esta TV.", MUTED);
+                }
             } else {
-                MUTED
-            },
-        )
+                field_label(ui, "Perfil de assinatura Tizen (opcional)");
+                input(ui, &mut self.profile, "default", false);
+                if !valid_profile(&self.profile) {
+                    field_note(ui, "Use apenas letras, números, espaço, ponto, hífen ou _.", RED);
+                }
+            }
+            ui.add_space(14.);
+            callout(
+                ui,
+                "Antes de instalar",
+                if self.lg {
+                    "Ative o Developer Mode e o Key Server na televisão."
+                } else {
+                    "Ative o modo desenvolvedor, autorize o IP deste PC e configure um certificado no Tizen Studio."
+                },
+                BLUE,
+            );
+        });
+        ui.add_space(14.);
+        let blocker = self.tv_blocker();
+        card(ui, |ui| {
+            text(ui, "3 · Instalar", H2, INK);
+            ui.add_space(12.);
+            ui.horizontal(|ui| {
+                self.controls(ui, "tv", blocker);
+                let (s, c) = self.status("tv");
+                badge(ui, s, c);
+                if busy {
+                    ui.spinner();
+                }
+            });
+            ui.add_space(6.);
+            if busy || self.states.get("tv").is_some_and(|s| s == "Falhou") {
+                ui.horizontal(|ui| {
+                    text(ui, "O progresso completo aparece em", SMALL, MUTED);
+                    if ui.link(RichText::new("Atividade").size(SMALL).color(PURPLE)).clicked() {
+                        self.page = Page::Activity;
+                    }
+                });
+            } else if let Some(reason) = blocker {
+                field_note(ui, &format!("{reason} para continuar."), MUTED);
+            }
+        });
+    }
+    fn packages_page(&mut self, ui: &mut Ui) {
+        page_header(ui, "Gerar pacotes", "Compile o seu fork para outras plataformas.");
+        for (k, title, desc, folder, out) in [
+            ("apk", "Android", "APK release por arquitetura", "stremio-mobile", "stremio-mobile/android/app/build/outputs/apk/release"),
+            ("zip", "Windows", "ZIP portátil com executável", "stremio-shell-ng", "stremio-shell-ng/dist"),
+        ] {
+            let present = self.root.join(folder).is_dir();
+            let out_dir = self.root.join(out);
+            card(ui, |ui| {
+                let (s, c) = self.status(k);
+                card_title(ui, title, Some((s, c)));
+                text(ui, desc, TEXT, MUTED);
+                ui.add_space(6.);
+                text_truncated(ui, &format!("Saída: {out}"), CAPTION, PLACEHOLDER);
+                ui.add_space(14.);
+                ui.horizontal(|ui| {
+                    let missing = format!("Projeto {folder} não encontrado no workspace");
+                    self.controls(ui, k, (!present).then_some(missing.as_str()));
+                    let no_output = (!out_dir.is_dir())
+                        .then_some("A pasta de saída aparece depois da primeira compilação");
+                    if button_ex(ui, "Abrir pasta", Tone::Secondary, 0., no_output).clicked() {
+                        let _ = Command::new("explorer").arg(&out_dir).spawn();
+                    }
+                    if self.is_running(k) {
+                        ui.spinner();
+                    }
+                });
+            });
+            ui.add_space(14.);
+        }
+    }
+    fn account_page(&mut self, ui: &mut Ui) {
+        page_header(ui, "Conta Stremio", "Conecte sua conta e instale os addons locais nela.");
+        let (state, color) = if self.auth_key.is_some() {
+            ("Conectada", GREEN)
+        } else if self.login_pending {
+            ("Conectando…", PURPLE)
+        } else {
+            ("Desconectada", MUTED)
+        };
+        card(ui, |ui| {
+            card_title(ui, "Conta", Some((state, color)));
+            ui.add_space(8.);
+            if self.auth_key.is_some() {
+                text(ui, "A sessão fica guardada no Gerenciador de Credenciais do Windows.", SMALL, MUTED);
+                ui.add_space(10.);
+                let wait = (!self.sync_pending.is_empty()).then_some("Aguarde a sincronização terminar");
+                if button_ex(ui, "Desconectar", Tone::Secondary, 0., wait).clicked() {
+                    match stremio_account::logout() {
+                        Ok(()) => {
+                            self.auth_key = None;
+                            self.account_status = "Desconectado".into();
+                            self.addon_states.clear();
+                        }
+                        Err(e) => self.account_status = e,
+                    }
+                }
+            } else {
+                let quiet = ["Não conectado", "Desconectado", "Conectando..."];
+                if !quiet.contains(&self.account_status.as_str()) {
+                    field_note(ui, &self.account_status, RED);
+                    ui.add_space(6.);
+                }
+                field_label(ui, "E-mail");
+                input(ui, &mut self.email, "voce@exemplo.com", false);
+                ui.add_space(8.);
+                field_label(ui, "Senha");
+                let pw = input(ui, &mut self.password, "Senha da conta Stremio", true);
+                let enter = pw.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                ui.add_space(12.);
+                ui.horizontal(|ui| {
+                    if self.login_pending {
+                        ui.spinner();
+                        text(ui, "Conectando…", SMALL, PURPLE);
+                    } else if button_ex(ui, "Conectar conta", Tone::Primary, 160., None).clicked() || enter {
+                        self.login_account();
+                    }
+                });
+            }
+        });
+        ui.add_space(14.);
+        card(ui, |ui| {
+            text(ui, "Addons na conta", H2, INK);
+            text(ui, "O Stremio acessa os servidores deste PC pelo IPv4 na rede local.", SMALL, MUTED);
+            ui.add_space(12.);
+            field_label(ui, "IPv4 deste PC");
+            ui.horizontal(|ui| {
+                let w = ui.available_width() - 120.;
+                input_w(ui, &mut self.host, "192.168.1.100", false, w);
+                if button_ex(ui, "Detectar", Tone::Secondary, 110., None).clicked() {
+                    match stremio_account::local_ip() {
+                        Ok(ip) => self.host = ip,
+                        Err(e) => self.account_status = e,
+                    }
+                }
+            });
+            if !valid_ipv4(&self.host) {
+                field_note(ui, "Informe o IPv4 deste PC na rede, como 192.168.1.50.", RED);
+            }
+            ui.add_space(8.);
+            ui.checkbox(
+                &mut self.auto_install,
+                RichText::new("Instalar addons automaticamente quando ficarem online").size(SMALL),
+            );
+            ui.add_space(12.);
+            Grid::new("addons")
+                .num_columns(3)
+                .min_col_width(110.)
+                .spacing(vec2(16., 10.))
+                .show(ui, |ui| {
+                    text(ui, "ADDON", CAPTION, MUTED);
+                    text(ui, "SERVIDOR", CAPTION, MUTED);
+                    text(ui, "NA CONTA", CAPTION, MUTED);
+                    ui.end_row();
+                    for (name, _, port, _) in SERVICES {
+                        ui.horizontal(|ui| {
+                            text(ui, name, TEXT, INK);
+                            text(ui, port.to_string(), CAPTION, MUTED);
+                        });
+                        let (s, c) = self.status(name);
+                        badge(ui, s, c);
+                        let state = self
+                            .addon_states
+                            .get(name)
+                            .map(String::as_str)
+                            .unwrap_or("Não verificado");
+                        let c = match state {
+                            "Instalado" => GREEN,
+                            "Sincronizando..." => PURPLE,
+                            "Não verificado" => MUTED,
+                            _ => RED,
+                        };
+                        badge(ui, state, c);
+                        ui.end_row();
+                    }
+                });
+            ui.add_space(14.);
+            if self.auth_key.is_some() {
+                ui.horizontal(|ui| {
+                    if button(ui, "Iniciar e instalar todos", Tone::Primary).clicked() {
+                        self.start_all(true);
+                    }
+                    let none = (self.online_count() == 0).then_some("Nenhum servidor online");
+                    if button_ex(ui, "Sincronizar os online", Tone::Secondary, 0., none).clicked() {
+                        self.sync_all();
+                    }
+                });
+            } else {
+                field_note(ui, "Conecte a conta acima para instalar os addons.", MUTED);
+            }
+        });
+    }
+    fn settings_page(&mut self, ui: &mut Ui) {
+        page_header(ui, "Configurações", "Mantenha os checkouts e serviços organizados.");
+        card(ui, |ui| {
+            text(ui, "Workspace", H2, INK);
+            text(ui, "Pasta que contém os 11 checkouts. Também aceita a variável STREMIO_ROOT.", SMALL, MUTED);
+            ui.add_space(12.);
+            ui.horizontal(|ui| {
+                let w = ui.available_width() - 150.;
+                Frame::new()
+                    .fill(FIELD)
+                    .stroke(Stroke::new(1_f32, LINE))
+                    .corner_radius(8)
+                    .inner_margin(Margin::symmetric(12, 11))
+                    .show(ui, |ui| {
+                        ui.set_width(w - 26.);
+                        ui.add(
+                            Label::new(RichText::new(self.root.display().to_string()).monospace().size(SMALL).color(INK))
+                                .truncate(),
+                        );
+                    });
+                let busy = (!self.jobs.is_empty()).then_some("Pare os processos em execução antes de trocar a pasta");
+                if button_ex(ui, "Escolher pasta", Tone::Secondary, 140., busy).clicked() {
+                    if let Some(p) = rfd::FileDialog::new().set_directory(&self.root).pick_folder() {
+                        self.root = p;
+                    }
+                }
+            });
+        });
+        ui.add_space(14.);
+        card(ui, |ui| {
+            text(ui, "Torrentio", H2, INK);
+            text(ui, "Banco de dados próprio (opcional).", SMALL, MUTED);
+            ui.add_space(12.);
+            field_label(ui, "DATABASE_URI");
+            input(ui, &mut self.db, "Vazio: catálogo público + filtros locais", true);
+            field_note(ui, "Sem banco, o painel usa o catálogo público e aplica os filtros do fork no PC.", MUTED);
+        });
+        ui.add_space(14.);
+        let found = PROJECTS.iter().filter(|p| self.root.join(p).is_dir()).count();
+        card(ui, |ui| {
+            let summary = format!("{found} de 11 encontrados");
+            card_title(ui, "Projetos detectados", Some((&summary, if found == 11 { GREEN } else { AMBER })));
+            ui.add_space(12.);
+            Grid::new("projects")
+                .num_columns(3)
+                .spacing(vec2(14., 8.))
+                .show(ui, |ui| {
+                    for p in PROJECTS {
+                        let ok = self.root.join(p).is_dir();
+                        badge(ui, if ok { "OK" } else { "Ausente" }, if ok { GREEN } else { AMBER });
+                        text(ui, p, TEXT, if ok { INK } else { MUTED });
+                        if ok {
+                            ui.label("");
+                        } else {
+                            ui.horizontal(|ui| self.clone_control(ui, p));
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+    }
+    fn activity_page(&mut self, ui: &mut Ui) {
+        page_header(ui, "Atividade", "Acompanhe os logs de todos os serviços e operações.");
+        let filter = self.log_filter.to_lowercase();
+        let shown: Vec<String> = self
+            .logs
+            .iter()
+            .filter(|l| l.to_lowercase().contains(&filter))
+            .cloned()
+            .collect();
+        ui.horizontal(|ui| {
+            let w = ui.available_width() - 210.;
+            input_w(ui, &mut self.log_filter, "Buscar por serviço ou mensagem…", false, w);
+            let empty = shown.is_empty().then_some("Nada para copiar");
+            if button_ex(ui, "Copiar", Tone::Secondary, 96., empty)
+                .on_hover_text("Copia os registros exibidos")
+                .clicked()
+            {
+                ui.ctx().copy_text(shown.join("\n"));
+            }
+            let none = self.logs.is_empty().then_some("Nenhum registro");
+            if button_ex(ui, "Limpar", Tone::Danger, 96., none).clicked() {
+                self.logs.clear();
+            }
+        });
+        ui.add_space(6.);
+        let count = if filter.is_empty() {
+            format!("{} registros", self.logs.len())
+        } else {
+            format!("{} de {} registros", shown.len(), self.logs.len())
+        };
+        text(ui, count, CAPTION, MUTED);
+        ui.add_space(8.);
+        let height = (ui.available_height() - 42.).max(160.);
+        let mono = FontId::monospace(12.5);
+        card(ui, |ui| {
+            if shown.is_empty() {
+                ui.set_min_height(height);
+                text(
+                    ui,
+                    if self.logs.is_empty() { "Nenhuma atividade registrada." } else { "Nenhum registro corresponde à busca." },
+                    TEXT,
+                    MUTED,
+                );
+                return;
+            }
+            ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .max_height(height)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    for line in &shown {
+                        let mut job = text::LayoutJob::default();
+                        let color = log_color(line);
+                        let (tag, rest) = match line.strip_prefix('[').and_then(|r| r.split_once("] ")) {
+                            Some((tag, rest)) => (Some(tag), rest),
+                            None => (None, line.as_str()),
+                        };
+                        if let Some(tag) = tag {
+                            job.append(&format!("{tag}  "), 0., TextFormat::simple(mono.clone(), PURPLE));
+                        }
+                        job.append(rest, 0., TextFormat::simple(mono.clone(), color));
+                        ui.add(Label::new(job).wrap());
+                    }
+                });
+        });
     }
 }
 impl eframe::App for App {
@@ -593,156 +972,29 @@ impl eframe::App for App {
             self.states
                 .insert(k, if ok { "Concluído" } else { "Falhou" }.into());
         }
-        SidePanel::left("nav")
-            .exact_width(240.)
-            .frame(
-                Frame::new()
-                    .fill(Color32::from_rgb(20, 23, 32))
-                    .inner_margin(18),
-            )
+        self.sidebar(ctx);
+        CentralPanel::default()
+            .frame(Frame::new().fill(BG).inner_margin(32))
             .show(ctx, |ui| {
-                ui.add_space(14.);
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(42., 42.), Sense::hover());
-                    ui.painter().rect_filled(r, 12, BRAND);
-                    ui.painter().add(Shape::convex_polygon(
-                        vec![
-                            r.center() + vec2(-7., -10.),
-                            r.center() + vec2(11., 0.),
-                            r.center() + vec2(-7., 10.),
-                        ],
-                        INK,
-                        Stroke::NONE,
-                    ));
-                    ui.vertical(|ui| {
-                        label(ui, "Stremio", 22., INK);
-                        label(ui, "CONTROL CENTER", 10., MUTED);
-                    });
-                });
-                ui.add_space(36.);
-                label(ui, "  WORKSPACE", 11., MUTED);
-                ui.add_space(8.);
-                for (i, t) in [
-                    "Visão geral",
-                    "Instalar na TV",
-                    "Gerar pacotes",
-                    "Configurações",
-                    "Atividade",
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if nav_item(ui, i, t, self.page == i) {
-                        self.page = i;
-                    }
-                    ui.add_space(5.);
+                if self.page == Page::Activity {
+                    // A própria lista de logs rola; o cabeçalho fica fixo.
+                    self.activity_page(ui);
+                    return;
                 }
-                ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-                    label(
-                        ui,
-                        concat!("  v", env!("CARGO_PKG_VERSION"), "  /  WINDOWS"),
-                        11.,
-                        MUTED,
-                    );
-                    ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(vec2(10., 10.), Sense::hover());
-                        ui.painter().circle_filled(r.center(), 4., GREEN);
-                        label(ui, "Ambiente local", 14., GREEN);
-                    });
-                    ui.separator();
+                ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    // Folga para a barra de rolagem não cobrir os cartões.
+                    ui.set_width(ui.available_width() - 14.);
+                    match self.page {
+                        Page::Overview => self.overview_page(ui),
+                        Page::Tv => self.tv_page(ui),
+                        Page::Packages => self.packages_page(ui),
+                        Page::Account => self.account_page(ui),
+                        Page::Settings => self.settings_page(ui),
+                        Page::Activity => {}
+                    }
+                    ui.add_space(8.);
                 });
             });
-        CentralPanel::default().frame(Frame::new().fill(BG).inner_margin(32)).show(ctx,|ui|{
-            ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
-                ui.set_width(ui.available_width());
-                match self.page {
-                    0=>{
-                        heading(ui,"Visão geral","Gerencie seu ecossistema Stremio em um só lugar.");
-                        let found=PROJECTS.iter().filter(|p|self.root.join(p).is_dir()).count();
-                        let online=SERVICES.iter().filter(|s|self.states.get(s.0).map(String::as_str)==Some("Online")).count();
-                        ui.columns(3,|cols|{
-                            for(i,(t,v,c))in [("PROJETOS",format!("{found}/11"),PURPLE),("ONLINE",format!("{online}/5"),GREEN),("EM EXECUÇÃO",self.jobs.len().to_string(),Color32::LIGHT_BLUE)].into_iter().enumerate(){
-                                card(&mut cols[i],|ui|{label(ui,t,11.,MUTED);ui.add_space(8.);label(ui,v,32.,c);});
-                            }
-                        });
-                        if found < PROJECTS.len(){
-                            ui.add_space(14.);
-                            card(ui,|ui|{label(ui,"Seu workspace está incompleto",17.,INK);label(ui,"Selecione a pasta dos checkouts em Configurações para habilitar os serviços ausentes.",13.,MUTED);ui.add_space(8.);if small(ui,"Configurações"){self.page=3;}});
-                        }
-                        ui.add_space(26.);label(ui,"Servidores",22.,INK);label(ui,"Inicie e pare os addons de forma independente.",13.,MUTED);ui.add_space(10.);
-                        ui.horizontal(|ui| {
-                            if action(ui, "Iniciar todos", BRAND, 160.) { self.start_all(false); }
-                            if action(ui, "Parar todos", Color32::from_rgb(111,48,73), 160.) { for (name, _, _, _) in SERVICES { self.stop(name); } }
-                        });
-                        for(k,folder,port,desc)in SERVICES{
-                            card(ui,|ui|{ui.horizontal(|ui|{
-                                Frame::new().fill(Color32::from_rgb(48,40,77)).corner_radius(10).inner_margin(10).show(ui,|ui|{label(ui,&k[..1],20.,PURPLE);});
-                                ui.vertical(|ui|{label(ui,k,17.,INK);label(ui,format!("Porta {port}"),12.,MUTED);});
-                                ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                                    if self.root.join(folder).is_dir(){self.controls(ui,k)}else{self.clone_control(ui,folder);}
-                                    let(s,c)=self.status(k);status_badge(ui,s,c);
-                                });
-                            });ui.add_space(6.);label(ui,desc,13.,MUTED);});ui.add_space(9.);
-                        }
-                    },
-                    1=>{
-                        heading(ui,"Instalar na TV","Envie o seu fork para a televisão pela rede local.");
-                        card(ui,|ui|{
-                            label(ui,"01  /  Plataforma",19.,INK);label(ui,"Selecione o sistema operacional da sua TV.",13.,MUTED);ui.add_space(14.);
-                            ui.columns(2,|cols|{for(i,(lg,title,sub))in [(true,"LG webOS","Pacote IPK"),(false,"Samsung Tizen","Pacote WGT")].into_iter().enumerate(){
-                                let selected=self.lg==lg;
-                                if cols[i].add_sized([cols[i].available_width(),72.],Button::new(RichText::new(format!("{title}\n{sub}")).size(16.).color(INK)).fill(if selected{Color32::from_rgb(58,47,99)}else{FIELD}).stroke(Stroke::new(1.5_f32,if selected{PURPLE}else{LINE})).corner_radius(12)).clicked(){self.lg=lg;}
-                            }});
-                        });
-                        ui.add_space(14.);
-                        card(ui,|ui|{
-                            label(ui,"02  /  Conexão",19.,INK);ui.add_space(14.);
-                            label(ui,"Endereço IPv4",14.,INK);input(ui,&mut self.ip,"192.168.1.100",false);ui.add_space(14.);
-                            if self.lg{label(ui,"Código do Developer Mode",14.,INK);input(ui,&mut self.code,"6 caracteres",true);}else{label(ui,"Perfil de assinatura Tizen (opcional)",14.,INK);input(ui,&mut self.profile,"default",false);}
-                            ui.add_space(10.);
-                            Frame::new().fill(Color32::from_rgb(32,38,56)).corner_radius(9).inner_margin(12).show(ui,|ui|{
-                                label(ui,"Antes de instalar",13.,Color32::LIGHT_BLUE);
-                                label(ui,if self.lg{"Ative Developer Mode e Key Server na televisão."}else{"Ative o modo desenvolvedor, autorize o IP deste PC e configure um certificado no Tizen Studio."},13.,MUTED);
-                            });
-                            ui.add_space(18.);
-                            ui.horizontal(|ui|{self.controls(ui,"tv");let(s,c)=self.status("tv");status_badge(ui,s,c);});
-                        });
-                    },
-                    2=>{
-                        heading(ui,"Gerar pacotes","Compile o seu fork para outras plataformas.");
-                        for(k,t,d,out)in [("apk","Android","APK release por arquitetura","stremio-mobile/android/app/build/outputs/apk/release"),("zip","Windows","ZIP portátil com executável","stremio-shell-ng/dist")]{
-                            card(ui,|ui|{label(ui,t,24.,INK);label(ui,d,14.,MUTED);ui.add_space(18.);ui.horizontal(|ui|{self.controls(ui,k);if small(ui,"Abrir saída"){let _=Command::new("explorer").arg(self.root.join(out)).spawn();}let(s,c)=self.status(k);status_badge(ui,s,c);});});ui.add_space(14.);
-                        }
-                    },
-                    3=>{
-                        heading(ui,"Configurações","Mantenha os checkouts e serviços organizados.");
-                        self.account_ui(ui); ui.add_space(14.);
-                        card(ui,|ui|{label(ui,"Workspace",20.,INK);label(ui,self.root.display().to_string(),14.,MUTED);ui.add_space(10.);if self.jobs.is_empty()&&small(ui,"Escolher pasta"){if let Some(p)=rfd::FileDialog::new().set_directory(&self.root).pick_folder(){self.root=p;}}ui.add_space(20.);label(ui,"Torrentio / banco próprio (opcional)",14.,INK);input(ui,&mut self.db,"Vazio: catálogo público + filtros locais",true);});
-                        ui.add_space(14.);card(ui,|ui|{label(ui,"Projetos detectados",20.,INK);ui.add_space(12.);for p in PROJECTS{ui.horizontal(|ui|{let ok=self.root.join(p).is_dir();status_badge(ui,if ok{"OK"}else{"Ausente"},if ok{GREEN}else{MUTED});label(ui,p,14.,INK);if !ok{self.clone_control(ui,p);}});}});
-                    },
-                    _=>{
-                        heading(ui,"Atividade","Acompanhe os logs de todos os serviços e operações.");
-                        ui.horizontal(|ui|{
-                            if small(ui,"Limpar logs"){self.logs.clear();}
-                            if small(ui,"Copiar logs"){ui.ctx().copy_text(self.logs.join("\n"));}
-                            label(ui,format!("{} registros",self.logs.len()),13.,MUTED);
-                        });
-                        ui.add_space(12.);
-                        input(ui,&mut self.log_filter,"Buscar por serviço ou mensagem…",false);
-                        ui.add_space(12.);
-                        let filter=self.log_filter.to_lowercase();
-                        card(ui,|ui|{
-                            let mut found=false;
-                            for l in self.logs.iter().filter(|l|l.to_lowercase().contains(&filter)){
-                                found=true;
-                                ui.add(Label::new(RichText::new(l).monospace().size(12.).color(MUTED)).wrap());
-                            }
-                            if !found{label(ui,if self.logs.is_empty(){"Nenhuma atividade registrada."}else{"Nenhum registro corresponde à busca."},14.,MUTED);}
-                        });
-                    }
-                }
-            });
-        });
         ctx.request_repaint_after(Duration::from_millis(500));
     }
 }
@@ -750,7 +1002,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_inner_size([1100., 780.])
-            .with_min_inner_size([850., 650.]),
+            .with_min_inner_size([880., 650.]),
         ..Default::default()
     };
     eframe::run_native(
@@ -765,12 +1017,20 @@ fn main() -> eframe::Result<()> {
             style.spacing.item_spacing = vec2(10., 7.);
             style.visuals.extreme_bg_color = FIELD;
             style.visuals.faint_bg_color = CARD;
-            style.visuals.widgets.inactive.bg_fill = CARD;
-            style.visuals.widgets.inactive.weak_bg_fill = CARD;
-            style.visuals.widgets.inactive.fg_stroke = Stroke::new(1_f32, INK);
-            style.visuals.widgets.hovered.fg_stroke = Stroke::new(1_f32, INK);
-            style.visuals.widgets.active.fg_stroke = Stroke::new(1_f32, INK);
             style.visuals.selection.bg_fill = BRAND;
+            style.visuals.selection.stroke = Stroke::new(1.5_f32, PURPLE);
+            style.visuals.hyperlink_color = PURPLE;
+            let w = &mut style.visuals.widgets;
+            w.inactive.bg_fill = CARD;
+            w.inactive.weak_bg_fill = CARD;
+            // Bordas visíveis nos campos de texto e caixas de seleção.
+            w.inactive.bg_stroke = Stroke::new(1_f32, LINE);
+            w.hovered.bg_stroke = Stroke::new(1_f32, Color32::from_rgb(84, 90, 114));
+            for state in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+                state.fg_stroke = Stroke::new(1_f32, INK);
+                state.corner_radius = CornerRadius::same(8);
+                state.expansion = 0.;
+            }
             cc.egui_ctx.set_style_of(Theme::Dark, style);
             Ok(Box::new(App::new()))
         }),

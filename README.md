@@ -14,7 +14,8 @@ Na aba Configurações, escolha a pasta que contém os 11 checkouts. Por padrão
 - Visão geral: monitoramento de cinco serviços com início/parada e status de porta.
 - Instalar na TV: LG webOS (IPv4 e código Developer Mode) ou Samsung Tizen (IPv4 e perfil de assinatura).
 - Gerar pacotes: APK Android e ZIP portátil Windows.
-- Atividade: logs das operações.
+- Conta Stremio: login na conta e instalação dos addons locais, com o estado de cada servidor e addon.
+- Atividade: logs das operações, com busca e erros destacados.
 - Torrentio: sem banco configurado, usa o catálogo público como fonte e aplica os filtros e a ordenação do nosso fork no PC. Para catálogo próprio, informe DATABASE_URI em Configurações.
 
 O painel usa Windows Job Objects para encerrar as árvores de processos iniciadas por ele. PowerShell 7 e as ferramentas exigidas pelos checkouts são necessários para executar as tarefas. Os serviços Python continuam precisando do próprio ambiente Python.
