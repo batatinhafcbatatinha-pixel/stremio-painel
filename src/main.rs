@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 use eframe::egui::*;
+mod process_logs;
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
@@ -353,7 +354,7 @@ impl App {
                 let key = key.to_owned();
                 let secrets = [self.code.clone(), self.db.clone()];
                 std::thread::spawn(move || {
-                    for line in r.lines().map_while(Result::ok) {
+                    for line in process_logs::lines(r) {
                         let mut safe = line;
                         for secret in &secrets {
                             if !secret.is_empty() {
