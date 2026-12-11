@@ -280,9 +280,6 @@ impl App {
         }
     }
     fn spawn(&self, key: &str) -> Result<Job, String> {
-        if key == "Torrentio" && self.db.is_empty() {
-            return Err("Informe DATABASE_URI nas configurações.".into());
-        }
         if let Some((_, _, port, _)) = SERVICES.iter().find(|x| x.0 == key) {
             if std::net::TcpStream::connect_timeout(
                 &std::net::SocketAddr::from(([127, 0, 0, 1], *port)),
@@ -580,7 +577,7 @@ impl eframe::App for App {
                     },
                     3=>{
                         heading(ui,"Configurações","Mantenha os checkouts e serviços organizados.");
-                        card(ui,|ui|{label(ui,"Workspace",20.,INK);label(ui,self.root.display().to_string(),14.,MUTED);ui.add_space(10.);if self.jobs.is_empty()&&small(ui,"Escolher pasta"){if let Some(p)=rfd::FileDialog::new().set_directory(&self.root).pick_folder(){self.root=p;}}ui.add_space(20.);label(ui,"Torrentio / DATABASE_URI",14.,INK);input(ui,&mut self.db,"postgresql://...",true);});
+                        card(ui,|ui|{label(ui,"Workspace",20.,INK);label(ui,self.root.display().to_string(),14.,MUTED);ui.add_space(10.);if self.jobs.is_empty()&&small(ui,"Escolher pasta"){if let Some(p)=rfd::FileDialog::new().set_directory(&self.root).pick_folder(){self.root=p;}}ui.add_space(20.);label(ui,"Torrentio / banco próprio (opcional)",14.,INK);input(ui,&mut self.db,"Vazio: catálogo público + filtros locais",true);});
                         ui.add_space(14.);card(ui,|ui|{label(ui,"Projetos detectados",20.,INK);ui.add_space(12.);for p in PROJECTS{ui.horizontal(|ui|{let ok=self.root.join(p).is_dir();status_badge(ui,if ok{"OK"}else{"Ausente"},if ok{GREEN}else{MUTED});label(ui,p,14.,INK);if !ok{self.clone_control(ui,p);}});}});
                     },
                     _=>{

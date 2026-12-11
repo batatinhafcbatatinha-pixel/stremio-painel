@@ -15,7 +15,7 @@ Na aba Configurações, escolha a pasta que contém os 11 checkouts. Por padrão
 - Instalar na TV: LG webOS (IPv4 e código Developer Mode) ou Samsung Tizen (IPv4 e perfil de assinatura).
 - Gerar pacotes: APK Android e ZIP portátil Windows.
 - Atividade: logs das operações.
-- Torrentio: informe DATABASE_URI em Configurações.
+- Torrentio: sem banco configurado, usa o catálogo público como fonte e aplica os filtros e a ordenação do nosso fork no PC. Para catálogo próprio, informe DATABASE_URI em Configurações.
 
 O painel usa Windows Job Objects para encerrar as árvores de processos iniciadas por ele. PowerShell 7 e as ferramentas exigidas pelos checkouts são necessários para executar as tarefas. Os serviços Python continuam precisando do próprio ambiente Python.
 
@@ -28,3 +28,9 @@ Use **Clonar** na lista de servidores ou em **Configurações → Projetos detec
 O download ZIP não inclui histórico Git nem o conteúdo de submódulos; projetos que dependem deles podem precisar de preparação adicional. A detecção do botão acontece ao abrir o painel.
 
 Acompanhe a operação em **Atividade**. Pastas existentes nunca são substituídas. O projeto fica disponível somente após a conclusão; uma operação interrompida pode deixar uma pasta temporária `.clone-*` no workspace.
+
+
+Para instalar o Torrentio Fork em outra máquina/TV da mesma rede, abra
+http://IP-DO-PC:7000/sort=qualitysmallest/configure e instale na conta Stremio usada
+na TV. O servidor precisa continuar aberto no PC. O catálogo público é uma
+dependência desse modo; os ajustes do fork são executados localmente.

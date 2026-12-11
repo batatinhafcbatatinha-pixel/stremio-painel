@@ -64,7 +64,7 @@ if ($Action.StartsWith('clone:')) {
 }
 switch ($Action) {
  'Dublantio' { Go Dublantio; $env:PORT='7001'; if (!(Test-Path node_modules/express)) { npm ci; Check }; node server.js; Check }
- 'Torrentio' { Go torrentio-scraper/addon; if (!$env:DATABASE_URI) { throw 'DATABASE_URI required' }; $env:PORT='7000'; $env:STATIC_DIR='static'; cargo run --release -p torrentio-addon; Check }
+ 'Torrentio' { Go torrentio-scraper/addon; if (!$env:DATABASE_URI) { $env:TORRENTIO_SOURCE_URL='https://torrentio.strem.fun'; Write-Output 'Torrentio Fork: catálogo público, filtros e ordenação locais.' } else { Remove-Item Env:TORRENTIO_SOURCE_URL -ErrorAction SilentlyContinue }; $env:HOST='0.0.0.0'; $env:PORT='7000'; $env:STATIC_DIR='static'; cargo run --release -p torrentio-addon; Check }
  'Subgen' { Go stremio-subgen; $env:SUBGEN_PORT='7861'; if (!(Test-Path .venv/Scripts/python.exe)) { python -m venv .venv; Check; & .venv/Scripts/python.exe -m pip install -r requirements.txt; Check }; & .venv/Scripts/python.exe -m subgen; Check }
  'Live TV' { Go stremio-livetv; $env:PORT='7862'; node src/server.js; Check }
  'TV 2008-2016' { Go tv-2008-2016; python -u servidor.py 8008; Check }
