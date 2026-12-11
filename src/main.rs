@@ -302,7 +302,7 @@ impl App {
                 AccountEvent::Login(result) => {
                     self.login_pending = false;
                     match result {
-                        Ok(key) => { self.auth_key = Some(key); self.account_status = "Conectado".into(); if self.auto_install { self.sync_all(); } }
+                        Ok(key) => { self.auth_key = Some(key); self.account_status = "Conectado".into(); self.logs.push("[Stremio] Conta conectada".into()); if self.auto_install { self.sync_all(); } }
                         Err(e) => self.account_status = e,
                     }
                 }
