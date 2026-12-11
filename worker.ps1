@@ -72,32 +72,142 @@ switch ($Action) {
  'zip' { Go stremio-web; Frontend; npm run build; Check; Go stremio-shell-ng; $env:CARGO_TARGET_DIR=Join-Path (Get-Location) target; cargo build --release; Check; & .\scripts\fork-assets.ps1 -WebBuild (Join-Path $Root stremio-web/build) -Package; if (!(Test-Path dist/StremioFork-portable.zip)) { throw 'ZIP not found' }; (Resolve-Path dist/StremioFork-portable.zip).Path }
  'tv' {
     $parsed = [System.Net.IPAddress]::Parse($IP)
-    if ($parsed.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { throw 'IPv4 expected' }
-    Go stremio-tv; Frontend
-    if (!(Test-Path core-legacy/stremio_core_web_bg.wasm)) { node scripts/build-core-legacy.js (Join-Path $Root stremio-core); Check }
-    if ($Platform -eq 'LG webOS') {
-        if ($env:TV_CODE -notmatch '^[a-zA-Z0-9]{6}$') { throw 'Invalid LG code' }
-        $local = Join-Path $Root stremio-tv-tools
-        if (!(Get-Command ares-install -ErrorAction SilentlyContinue) -and !(Test-Path "$local/node_modules/.bin/ares-install.cmd")) { Push-Location $local; npm ci; Check; Pop-Location }
-        $env:PATH = "$local/node_modules/.bin;$env:PATH"
-        node scripts/build-webos.js; Check
-        $pkg = @(Get-ChildItem dist-webos/*.ipk)
-        if ($pkg.Count -ne 1) { throw 'Expected a single IPK' }
-        $alias = 'stremio-' + $IP.Replace('.','-')
-        $listing = ares-setup-device --list | Out-String
-        if ($listing -notmatch "(?m)^\s*$alias\s") { ares-setup-device --add $alias -i "host=$IP" -i port=9922 -i username=prisoner; Check }
-        $env:TV_CODE | ares-novacom --device $alias --getkey; Check
-        ares-install --device $alias $pkg[0].FullName; Check
-    } else {
-        if ($Profile -and $Profile -notmatch '^[\w .-]+$') { throw 'Invalid profile' }
-        $env:TIZEN_PROFILE=$Profile
-        $sdk=if ($env:TIZEN_STUDIO) { $env:TIZEN_STUDIO } else { 'C:\tizen-studio' }
-        $env:PATH += ";$sdk\tools;$sdk\tools\ide\bin"
-        node scripts/build-tizen.js; Check
-        $serial="${IP}:26101"; sdb connect $serial; Check
-        tizen install -s $serial -n StremioTV.wgt -- (Join-Path (Get-Location) dist-tizen); Check
+
+    if ($parsed.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+        throw 'IPv4 expected'
     }
- }
+
+    Go stremio-tv
+    Frontend
+
+    if (!(Test-Path core-legacy/stremio_core_web_bg.wasm)) {
+        node scripts/build-core-legacy.js (Join-Path $Root stremio-core)
+        Check
+    }
+
+    if ($Platform -eq 'LG webOS') {
+        $local = Join-Path $Root stremio-tv-tools
+        $bin = Join-Path $local 'node_modules/.bin'
+
+        if (!(Test-Path "$bin/ares-install.cmd")) {
+            Push-Location $local
+            try {
+                npm ci
+                Check
+            } finally {
+                Pop-Location
+            }
+        }
+
+        $env:PATH = "$bin;$env:PATH"
+
+        $alias = 'stremio-' + $IP.Replace('.', '-')
+
+        Write-Host "[webOS] Checking registered devices..."
+
+        $listing = ares-setup-device --list | Out-String
+        Check
+
+        $escapedAlias = [regex]::Escape($alias)
+
+        if ($listing -notmatch "(?m)^\s*\*?\s*$escapedAlias(?:\s|$)") {
+            Write-Host "[webOS] Registering TV at $IP..."
+
+            ares-setup-device --add $alias `
+                -i "host=$IP" `
+                -i "port=9922" `
+                -i "username=prisoner"
+
+            Check
+        }
+
+        Write-Host "[webOS] Testing SSH connection..."
+
+        ares-novacom --device $alias --run "echo connected"
+
+        if ($LASTEXITCODE -ne 0) {
+            if ($env:TV_CODE -notmatch '^[a-zA-Z0-9]{6}$') {
+                throw 'Invalid LG code'
+            }
+
+            Write-Host "[webOS] Requesting SSH private key..."
+            Write-Host "[webOS] Developer Mode and Key Server must be ON."
+
+            $env:TV_CODE | ares-novacom --device $alias --getkey
+
+            if ($LASTEXITCODE -ne 0) {
+                throw 'Failed to retrieve SSH key. Check TV IP, Developer Mode, Key Server and passphrase.'
+            }
+
+            ares-setup-device --modify $alias `
+                -i "privatekey=${alias}_webos" `
+                -i "passphrase=$env:TV_CODE"
+
+            Check
+
+            Write-Host "[webOS] Verifying SSH authentication..."
+
+            ares-novacom --device $alias --run "echo connected"
+            Check
+        }
+
+        Write-Host "[webOS] Building application..."
+
+        node scripts/build-webos.js
+        Check
+
+        $pkg = @(Get-ChildItem 'dist-webos/*.ipk')
+
+        if ($pkg.Count -ne 1) {
+            throw 'Expected a single IPK'
+        }
+
+        Write-Host "[webOS] Installing $($pkg[0].Name)..."
+
+        ares-install --device $alias $pkg[0].FullName
+        Check
+
+        Write-Host "[webOS] Launching Stremio..."
+
+        ares-launch --device $alias io.github.batatinha.stremiotv
+        Check
+
+        Write-Host "[webOS] Installation completed successfully."
+    } else {
+        if ($Profile -and $Profile -notmatch '^[\w .-]+$') {
+            throw 'Invalid profile'
+        }
+
+        $env:TIZEN_PROFILE = $Profile
+
+        $sdk = if ($env:TIZEN_STUDIO) {
+            $env:TIZEN_STUDIO
+        } else {
+            'C:\tizen-studio'
+        }
+
+        $env:PATH += ";$sdk\tools;$sdk\tools\ide\bin"
+
+        Write-Host "[Tizen] Building application..."
+
+        node scripts/build-tizen.js
+        Check
+
+        $serial = "${IP}:26101"
+
+        Write-Host "[Tizen] Connecting to $serial..."
+
+        sdb connect $serial
+        Check
+
+        Write-Host "[Tizen] Installing application..."
+
+        tizen install -s $serial -n StremioTV.wgt -- (Join-Path (Get-Location) dist-tizen)
+        Check
+
+        Write-Host "[Tizen] Installation completed successfully."
+    }
+}
  default { throw 'Unknown operation' }
 }
 

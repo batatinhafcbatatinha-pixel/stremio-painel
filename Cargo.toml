@@ -7,3 +7,7 @@ edition = "2021"
 eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow"] }
 rfd = "0.15.4"
 winapi = { version = "0.3.9", features = ["jobapi2", "handleapi", "winnt"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde_json = "1"
+keyring = { version = "3", features = ["windows-native"] }
+local-ip-address = "0.6"

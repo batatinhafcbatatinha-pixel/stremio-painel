@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 use eframe::egui::*;
 mod process_logs;
+mod stremio_account;
+use std::collections::HashSet;
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
@@ -11,7 +13,6 @@ use std::{
     time::Duration,
 };
 use winapi::um::{handleapi::CloseHandle, jobapi2::*, winnt::*};
-
 const SERVICES: [(&str, &str, u16, &str); 5] = [
     (
         "Dublantio",
@@ -65,7 +66,22 @@ impl Drop for Job {
         let _ = self.child.wait();
     }
 }
+enum AccountEvent {
+    Login(Result<String, String>),
+    Addon(String, Result<String, String>),
+}
 struct App {
+    email: String,
+    password: String,
+    auth_key: Option<String>,
+    host: String,
+    account_status: String,
+    auto_install: bool,
+    login_pending: bool,
+    sync_pending: HashSet<String>,
+    addon_states: HashMap<String, String>,
+    account_tx: mpsc::Sender<AccountEvent>,
+    account_rx: mpsc::Receiver<AccountEvent>,
     root: PathBuf,
     page: usize,
     jobs: HashMap<String, Job>,
@@ -239,12 +255,126 @@ fn nav_item(ui: &mut Ui, index: usize, title: &str, selected: bool) -> bool {
     response.clicked()
 }
 impl App {
+    fn login_account(&mut self) {
+        if self.login_pending || self.auth_key.is_some() { return; }
+        if self.email.trim().is_empty() || self.password.is_empty() {
+            self.account_status = "Preencha e-mail e senha".into(); return;
+        }
+        let email = self.email.trim().to_owned();
+        let password = std::mem::take(&mut self.password);
+        let tx = self.account_tx.clone();
+        self.login_pending = true;
+        self.account_status = "Conectando...".into();
+        std::thread::spawn(move || {
+            let _ = tx.send(AccountEvent::Login(stremio_account::login(&email, &password)));
+        });
+    }
+    fn sync_addon(&mut self, name: &str, port: u16) {
+        let Some(key) = self.auth_key.clone() else { return; };
+        if self.sync_pending.contains(name) { return; }
+        let host = self.host.trim().to_owned();
+        if !host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| !ip.is_loopback() && !ip.is_unspecified()) {
+            self.addon_states.insert(name.into(), "IPv4 inválido".into()); return;
+        }
+        self.sync_pending.insert(name.into());
+        self.addon_states.insert(name.into(), "Sincronizando...".into());
+        let name = name.to_owned();
+        let tx = self.account_tx.clone();
+        std::thread::spawn(move || {
+            let result = stremio_account::install_addon(&key, &host, port);
+            let _ = tx.send(AccountEvent::Addon(name, result));
+        });
+    }
+    fn sync_all(&mut self) {
+        for (name, _, port, _) in SERVICES {
+            if self.states.get(name).map(String::as_str) == Some("Online") { self.sync_addon(name, port); }
+        }
+    }
+    fn start_all(&mut self, install: bool) {
+        for (name, _, port, _) in SERVICES {
+            self.start(name);
+            if install && self.jobs.contains_key(name) { self.sync_addon(name, port); }
+        }
+    }
+    fn account_events(&mut self) {
+        while let Ok(event) = self.account_rx.try_recv() {
+            match event {
+                AccountEvent::Login(result) => {
+                    self.login_pending = false;
+                    match result {
+                        Ok(key) => { self.auth_key = Some(key); self.account_status = "Conectado".into(); if self.auto_install { self.sync_all(); } }
+                        Err(e) => self.account_status = e,
+                    }
+                }
+                AccountEvent::Addon(name, result) => {
+                    self.sync_pending.remove(&name);
+                    let (state, message) = match result {
+                        Ok(message) => ("Instalado", message),
+                        Err(message) => ("Falha na instalação", message),
+                    };
+                    self.addon_states.insert(name.clone(), state.into());
+                    self.logs.push(format!("[{name}] {message}"));
+                }
+            }
+        }
+    }
+    fn account_ui(&mut self, ui: &mut Ui) {
+        card(ui, |ui| {
+            label(ui, "Conta Stremio", 22., INK);
+            label(ui, &self.account_status, 14., MUTED);
+            if self.auth_key.is_none() {
+                label(ui, "E-mail", 14., INK);
+                input(ui, &mut self.email, "E-mail", false);
+                label(ui, "Senha", 14., INK);
+                input(ui, &mut self.password, "Senha", true);
+                if self.login_pending { ui.spinner(); }
+                else if action(ui, "Conectar conta", BRAND, 180.) { self.login_account(); }
+            } else if self.sync_pending.is_empty() && small(ui, "Desconectar") {
+                match stremio_account::logout() {
+                    Ok(()) => { self.auth_key = None; self.account_status = "Desconectado".into(); self.addon_states.clear(); }
+                    Err(e) => self.account_status = e,
+                }
+            }
+            ui.separator();
+            label(ui, "IPv4 do servidor", 14., INK);
+            input(ui, &mut self.host, "192.168.1.100", false);
+            if small(ui, "Detectar IP") {
+                match stremio_account::local_ip() { Ok(ip) => self.host = ip, Err(e) => self.account_status = e }
+            }
+            ui.checkbox(&mut self.auto_install, "Instalar addons automaticamente ao iniciar");
+            for (name, _, port, _) in SERVICES {
+                ui.horizontal(|ui| {
+                    label(ui, format!("{name} · {port}"), 14., INK);
+                    let state = self.addon_states.get(name).map(String::as_str).unwrap_or("Não verificado");
+                    status_badge(ui, state, if state == "Instalado" { GREEN } else { MUTED });
+                });
+            }
+            if self.auth_key.is_some() {
+                if action(ui, "Iniciar e instalar todos", BRAND, ui.available_width()) { self.start_all(true); }
+                if action(ui, "Sincronizar servidores online", BRAND, ui.available_width()) { self.sync_all(); }
+            }
+        });
+    }
     fn new() -> Self {
         let (tx, rx) = mpsc::channel();
+        let (account_tx, account_rx) = mpsc::channel();
+        let auth_key = stremio_account::load_session();
+        let account_status = if auth_key.is_some() { "Sessão restaurada" } else { "Não conectado" }.to_owned();
         let root = std::env::var_os("STREMIO_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"A:\Projetos"));
         Self {
+            email: String::new(),
+            password: String::new(),
+            auth_key,
+            host: stremio_account::local_ip().unwrap_or_default(),
+            account_status,
+            auto_install: true,
+            login_pending: false,
+            sync_pending: HashSet::new(),
+            addon_states: HashMap::new(),
+            account_tx,
+            account_rx,
             root,
             page: 0,
             jobs: HashMap::new(),
@@ -439,6 +569,8 @@ impl eframe::App for App {
         if self.logs.len() > 1000 {
             self.logs.drain(..self.logs.len() - 800);
         }
+        self.account_events();
+        let mut newly_online = Vec::new();
         let mut finished = vec![];
         for (k, j) in &mut self.jobs {
             if let Ok(Some(s)) = j.child.try_wait() {
@@ -450,10 +582,12 @@ impl eframe::App for App {
                 )
                 .is_ok()
                 {
+                    if self.states.get(k).map(String::as_str) != Some("Online") { newly_online.push((k.clone(), *p)); }
                     self.states.insert(k.clone(), "Online".into());
                 }
             }
         }
+        if self.auto_install { for (name, port) in newly_online { self.sync_addon(&name, port); } }
         for (k, ok) in finished {
             self.jobs.remove(&k);
             self.states
@@ -536,6 +670,10 @@ impl eframe::App for App {
                             card(ui,|ui|{label(ui,"Seu workspace está incompleto",17.,INK);label(ui,"Selecione a pasta dos checkouts em Configurações para habilitar os serviços ausentes.",13.,MUTED);ui.add_space(8.);if small(ui,"Configurações"){self.page=3;}});
                         }
                         ui.add_space(26.);label(ui,"Servidores",22.,INK);label(ui,"Inicie e pare os addons de forma independente.",13.,MUTED);ui.add_space(10.);
+                        ui.horizontal(|ui| {
+                            if action(ui, "Iniciar todos", BRAND, 160.) { self.start_all(false); }
+                            if action(ui, "Parar todos", Color32::from_rgb(111,48,73), 160.) { for (name, _, _, _) in SERVICES { self.stop(name); } }
+                        });
                         for(k,folder,port,desc)in SERVICES{
                             card(ui,|ui|{ui.horizontal(|ui|{
                                 Frame::new().fill(Color32::from_rgb(48,40,77)).corner_radius(10).inner_margin(10).show(ui,|ui|{label(ui,&k[..1],20.,PURPLE);});
@@ -578,6 +716,7 @@ impl eframe::App for App {
                     },
                     3=>{
                         heading(ui,"Configurações","Mantenha os checkouts e serviços organizados.");
+                        self.account_ui(ui); ui.add_space(14.);
                         card(ui,|ui|{label(ui,"Workspace",20.,INK);label(ui,self.root.display().to_string(),14.,MUTED);ui.add_space(10.);if self.jobs.is_empty()&&small(ui,"Escolher pasta"){if let Some(p)=rfd::FileDialog::new().set_directory(&self.root).pick_folder(){self.root=p;}}ui.add_space(20.);label(ui,"Torrentio / banco próprio (opcional)",14.,INK);input(ui,&mut self.db,"Vazio: catálogo público + filtros locais",true);});
                         ui.add_space(14.);card(ui,|ui|{label(ui,"Projetos detectados",20.,INK);ui.add_space(12.);for p in PROJECTS{ui.horizontal(|ui|{let ok=self.root.join(p).is_dir();status_badge(ui,if ok{"OK"}else{"Ausente"},if ok{GREEN}else{MUTED});label(ui,p,14.,INK);if !ok{self.clone_control(ui,p);}});}});
                     },
