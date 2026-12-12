@@ -2,6 +2,9 @@ param([string]$Root,[string]$Action,[string]$Platform,[string]$IP,[string]$Profi
 if ([Console]::ReadLine() -ne 'go') { exit 1 }
 $ErrorActionPreference = 'Stop'
 $env:PYTHONIOENCODING = 'utf-8'
+# rustup otherwise picks the toolchain from each dependency's folder; some pin
+# Rust 1.57, which cannot build the Torrentio fork ("Unrecognized option: check-cfg").
+if (!$env:RUSTUP_TOOLCHAIN) { $env:RUSTUP_TOOLCHAIN = 'stable' }
 function Go($name) { Set-Location (Join-Path $Root $name) }
 function Check { if ($LASTEXITCODE -ne 0) { throw "Command failed ($LASTEXITCODE)" } }
 function Frontend {
