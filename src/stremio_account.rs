@@ -13,11 +13,12 @@ const ACCOUNT: &str = "authKey";
 
 static SYNC_LOCK: Mutex<()> = Mutex::new(());
 
-pub const ADDONS: [(&str, u16); 4] = [
+pub const ADDONS: [(&str, u16); 5] = [
     ("Dublantio", 7001),
     ("Torrentio", 7000),
     ("Subgen", 7861),
     ("Live TV", 7862),
+    ("TV 2008-2016", 8008),
 ];
 
 fn client() -> Result<Client, String> {
@@ -208,24 +209,8 @@ pub fn install_addon(
 
     let mut addons = get_addons(key)?;
 
-    if let Some(existing) = addons.iter_mut().find(|addon| {
-        addon["transportUrl"].as_str() == Some(url.as_str())
-    }) {
-        if existing["manifest"] == manifest {
-            return Ok(format!("{name} já está instalado"));
-        }
-
-        existing["manifest"] = manifest;
-    } else {
-        addons.push(json!({
-            "transportUrl": url,
-            "transportName": "http",
-            "manifest": manifest,
-            "flags": {
-                "official": false,
-                "protected": false
-            }
-        }));
+    if !merge_addon(&mut addons, &url, port, manifest) {
+        return Ok(format!("{name} já está instalado"));
     }
 
     set_addons(key, addons)?;
@@ -243,6 +228,48 @@ pub fn install_addon(
     Ok(format!("{name} sincronizado com a conta"))
 }
 
+/// Puts the addon at `url` in the collection. An entry of the same addon on another
+/// local-network address and the same port (the PC's IP changed) is moved to `url`
+/// in place, and further stale copies are removed. Returns whether anything changed.
+fn merge_addon(addons: &mut Vec<Value>, url: &str, port: u16, manifest: Value) -> bool {
+    let id = manifest["id"].as_str().map(str::to_owned);
+    let stale = |addon: &Value| {
+        let Some(transport) = addon["transportUrl"].as_str() else { return false };
+        let local_copy = transport
+            .strip_prefix("http://")
+            .and_then(|rest| rest.split_once('/'))
+            .and_then(|(authority, path)| authority.rsplit_once(':').map(|(ip, p)| (ip, p, path)))
+            .is_some_and(|(ip, p, path)| {
+                path == "manifest.json"
+                    && p == port.to_string()
+                    && ip.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_private() || ip.is_loopback())
+            });
+        transport == url || (local_copy && id.is_some() && addon["manifest"]["id"].as_str() == id.as_deref())
+    };
+    let Some(first) = addons.iter().position(|addon| stale(addon)) else {
+        addons.push(json!({
+            "transportUrl": url,
+            "transportName": "http",
+            "manifest": manifest,
+            "flags": { "official": false, "protected": false }
+        }));
+        return true;
+    };
+    let before = addons.len();
+    let mut index = 0;
+    addons.retain(|addon| {
+        let keep = index == first || !stale(addon);
+        index += 1;
+        keep
+    });
+    let removed = before != addons.len();
+    let entry = &mut addons[first];
+    let changed = removed || entry["transportUrl"].as_str() != Some(url) || entry["manifest"] != manifest;
+    entry["transportUrl"] = json!(url);
+    entry["manifest"] = manifest;
+    changed
+}
+
 pub fn installed(key: &str, host: &str, port: u16) -> Result<bool, String> {
     let url = manifest_url(host, port);
 
@@ -251,4 +278,36 @@ pub fn installed(key: &str, host: &str, port: u16) -> Result<bool, String> {
         .any(|addon| {
             addon["transportUrl"].as_str() == Some(url.as_str())
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn addon(url: &str, id: &str) -> Value {
+        json!({ "transportUrl": url, "manifest": { "id": id, "version": "1" } })
+    }
+    #[test]
+    fn moved_pc_replaces_stale_local_copies_in_place() {
+        let mut addons = vec![
+            addon("https://v3-cinemeta.strem.io/manifest.json", "cinemeta"),
+            addon("http://192.168.15.3:7862/manifest.json", "livetv"),
+            addon("http://192.168.15.4:7000/manifest.json", "torrentio"),
+            addon("http://192.168.15.4:7862/manifest.json", "livetv"),
+        ];
+        let manifest = json!({ "id": "livetv", "version": "1" });
+        assert!(merge_addon(&mut addons, "http://192.168.15.8:7862/manifest.json", 7862, manifest.clone()));
+        let urls: Vec<_> = addons.iter().map(|a| a["transportUrl"].as_str().unwrap()).collect();
+        assert_eq!(urls, [
+            "https://v3-cinemeta.strem.io/manifest.json",
+            "http://192.168.15.8:7862/manifest.json",
+            "http://192.168.15.4:7000/manifest.json",
+        ]);
+        assert!(!merge_addon(&mut addons, "http://192.168.15.8:7862/manifest.json", 7862, manifest));
+    }
+    #[test]
+    fn other_addons_and_public_urls_are_left_alone() {
+        let mut addons = vec![addon("https://example.com:7000/manifest.json", "torrentio")];
+        assert!(merge_addon(&mut addons, "http://192.168.15.8:7000/manifest.json", 7000, json!({ "id": "torrentio" })));
+        assert_eq!(addons.len(), 2);
+    }
 }

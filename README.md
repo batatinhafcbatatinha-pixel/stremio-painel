@@ -14,7 +14,8 @@ Na aba Configurações, escolha a pasta que contém os 11 checkouts. Por padrão
 - Visão geral: monitoramento de cinco serviços com início/parada e status de porta.
 - Instalar na TV: LG webOS (IPv4 e código Developer Mode) ou Samsung Tizen (IPv4 e perfil de assinatura).
 - Gerar pacotes: APK Android e ZIP portátil Windows.
-- Conta Stremio: login na conta e instalação dos addons locais, com o estado de cada servidor e addon.
+- Conta Stremio: login na conta e instalação dos addons locais (Dublantio, Torrentio, Subgen, Live TV e TV 2008-2016), com o estado de cada servidor e addon. Se o IP do PC mudar, a sincronização troca o endereço antigo do mesmo addon em vez de deixar uma cópia sem resposta na conta.
+- TV 2008-2016: o painel sempre roda a branch `stremio-addon`, que tem o addon do Stremio (a `main` é só a TV no navegador). Ao iniciar, troca para ela se a pasta estiver em outra branch sem alterações locais e instala o `yt-dlp` se faltar.
 - Dependências: tamanho em disco, download e remoção das dependências de cada servidor (npm, build Rust, .venv do Subgen), do app da TV, da CLI LG webOS e da CLI Samsung Tizen (Tizen Studio 6.1 web-cli, instalada em C:\tizen-studio ou em TIZEN_STUDIO).
 - Atividade: logs das operações, com busca e erros destacados.
 - Torrentio: sem banco configurado, usa o catálogo público como fonte e aplica os filtros e a ordenação do nosso fork no PC. Para catálogo próprio, informe DATABASE_URI em Configurações.

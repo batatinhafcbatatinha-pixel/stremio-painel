@@ -10,6 +10,7 @@ function Frontend {
         & npx --yes $pm install --frozen-lockfile; Check
     }
 }
+$AddonBranch = 'stremio-addon'
 function NpmInstall { if (Test-Path package-lock.json) { npm ci --no-audit --no-fund } else { npm install --no-audit --no-fund }; Check }
 # Dependency downloads (Dependências page). Only known ids; paths are fixed here.
 if ($Action.StartsWith('dep:')) {
@@ -63,6 +64,7 @@ if ($Action.StartsWith('clone:')) {
     $staging = Join-Path $Root ('.clone-' + $project + '-' + [guid]::NewGuid().ToString('N'))
     $url = "https://github.com/batatinhafcbatatinha-pixel/$project.git"
     $tag = $null
+    if ($project -eq 'tv-2008-2016') { $tag = $AddonBranch }
     if ($project -eq 'stremio-core') {
         $url = 'https://github.com/Stremio/stremio-core.git'
         # The TV build (build-core-legacy.js) needs the tag of the core version stremio-tv uses.
@@ -91,7 +93,7 @@ if ($Action.StartsWith('clone:')) {
         Check
     } else {
         # HEAD follows the default branch, including repositories that still use master.
-        $archiveUrl = $url.Substring(0, $url.Length - 4) + $(if ($tag) { "/archive/refs/tags/$tag.zip" } else { '/archive/HEAD.zip' })
+        $archiveUrl = $url.Substring(0, $url.Length - 4) + $(if ($project -eq 'tv-2008-2016') { "/archive/refs/heads/$tag.zip" } elseif ($tag) { "/archive/refs/tags/$tag.zip" } else { '/archive/HEAD.zip' })
         $archive = $staging + '.zip'
         Write-Output "Git not found. Downloading $archiveUrl"
         Invoke-WebRequest -Uri $archiveUrl -OutFile $archive
@@ -118,7 +120,25 @@ switch ($Action) {
  'Torrentio' { Go torrentio-scraper/addon; if (!$env:DATABASE_URI) { $env:TORRENTIO_SOURCE_URL='https://torrentio.strem.fun'; Write-Output 'Torrentio Fork: catálogo público, filtros e ordenação locais.' } else { Remove-Item Env:TORRENTIO_SOURCE_URL -ErrorAction SilentlyContinue }; $env:HOST='0.0.0.0'; $env:PORT='7000'; $env:STATIC_DIR='static'; cargo run --release -p torrentio-addon; Check }
  'Subgen' { Go stremio-subgen; $env:SUBGEN_PORT='7861'; if (!(Test-Path .venv/Scripts/python.exe)) { python -m venv .venv; Check; & .venv/Scripts/python.exe -m pip install -r requirements.txt; Check }; & .venv/Scripts/python.exe -m subgen; Check }
  'Live TV' { Go stremio-livetv; $env:PORT='7862'; node src/server.js; Check }
- 'TV 2008-2016' { Go tv-2008-2016; python -u servidor.py 8008; Check }
+ 'TV 2008-2016' {
+    Go tv-2008-2016
+    # The Stremio addon lives on the stremio-addon branch; main is the standalone web TV.
+    if ((Test-Path .git) -and (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) {
+        $branch = (& git branch --show-current).Trim()
+        if ($branch -ne $AddonBranch) {
+            if (& git status --porcelain) { throw "tv-2008-2016 is on '$branch' with local changes; commit or stash them so the panel can switch to $AddonBranch" }
+            Write-Output "Switching tv-2008-2016 from '$branch' to $AddonBranch"
+            & git fetch origin $AddonBranch; Check
+            if (& git branch --list $AddonBranch) { & git checkout $AddonBranch } else { & git checkout -b $AddonBranch --track "origin/$AddonBranch" }
+            Check
+        }
+        & git pull --ff-only --quiet
+        if ($LASTEXITCODE -ne 0) { Write-Output 'warning: could not update tv-2008-2016; running the local copy' }
+    }
+    python -c "import yt_dlp" 2>$null
+    if ($LASTEXITCODE -ne 0) { Write-Output 'Installing yt-dlp'; python -m pip install --user -U yt-dlp; Check }
+    python -u servidor.py 8008; Check
+ }
  'apk' { Go stremio-mobile/android; & .\gradlew.bat assembleRelease --no-daemon --console=plain; Check; $files = @(Get-ChildItem app/build/outputs/apk/release/*.apk); if (!$files) { throw 'APK not found' }; $files.FullName }
  'zip' { Go stremio-web; Frontend; npm run build; Check; Go stremio-shell-ng; $env:CARGO_TARGET_DIR=Join-Path (Get-Location) target; cargo build --release; Check; & .\scripts\fork-assets.ps1 -WebBuild (Join-Path $Root stremio-web/build) -Package; if (!(Test-Path dist/StremioFork-portable.zip)) { throw 'ZIP not found' }; (Resolve-Path dist/StremioFork-portable.zip).Path }
  'tv' {

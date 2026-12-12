@@ -1275,9 +1275,8 @@ fn main() -> eframe::Result<()> {
 }
 
 #[test]
-fn only_addon_services_are_synced() {
+fn every_service_is_synced_as_an_addon() {
     let services: Vec<_> = SERVICES.iter()
-        .filter(|(_, _, port, _)| *port != 8008)
         .map(|&(name, _, port, _)| (name, port))
         .collect();
     assert_eq!(services, stremio_account::ADDONS);
