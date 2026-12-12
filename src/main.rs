@@ -878,7 +878,7 @@ impl App {
         let shown: Vec<String> = self
             .logs
             .iter()
-            .filter(|l| l.to_lowercase().contains(&filter))
+            .filter(|l| filter.is_empty() || l.to_lowercase().contains(&filter))
             .cloned()
             .collect();
         ui.horizontal(|ui| {
