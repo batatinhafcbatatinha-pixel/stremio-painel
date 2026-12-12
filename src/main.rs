@@ -161,6 +161,7 @@ impl App {
         });
     }
     fn sync_addon(&mut self, name: &str, port: u16) {
+        if !stremio_account::ADDONS.contains(&(name, port)) { return; }
         let Some(key) = self.auth_key.clone() else { return; };
         if self.sync_pending.contains(name) { return; }
         let host = self.host.trim().to_owned();
@@ -177,12 +178,13 @@ impl App {
         });
     }
     fn sync_all(&mut self) {
-        for (name, _, port, _) in SERVICES {
+        for (name, port) in stremio_account::ADDONS {
             if self.states.get(name).map(String::as_str) == Some("Online") { self.sync_addon(name, port); }
         }
     }
     fn start_all(&mut self, install: bool) {
         for (name, _, port, _) in SERVICES {
+            if install && !stremio_account::ADDONS.contains(&(name, port)) { continue; }
             self.start(name);
             if install && self.jobs.contains_key(name) { self.sync_addon(name, port); }
         }
@@ -773,7 +775,7 @@ impl App {
                     text(ui, "SERVIDOR", CAPTION, MUTED);
                     text(ui, "NA CONTA", CAPTION, MUTED);
                     ui.end_row();
-                    for (name, _, port, _) in SERVICES {
+                    for (name, port) in stremio_account::ADDONS {
                         ui.horizontal(|ui| {
                             text(ui, name, TEXT, INK);
                             text(ui, port.to_string(), CAPTION, MUTED);
@@ -801,7 +803,9 @@ impl App {
                     if button(ui, "Iniciar e instalar todos", Tone::Primary).clicked() {
                         self.start_all(true);
                     }
-                    let none = (self.online_count() == 0).then_some("Nenhum servidor online");
+                    let none = (!stremio_account::ADDONS.iter().any(|(name, _)|
+                        self.states.get(*name).map(String::as_str) == Some("Online")
+                    )).then_some("Nenhum addon online");
                     if button_ex(ui, "Sincronizar os online", Tone::Secondary, 0., none).clicked() {
                         self.sync_all();
                     }
@@ -1035,4 +1039,13 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(App::new()))
         }),
     )
+}
+
+#[test]
+fn only_addon_services_are_synced() {
+    let services: Vec<_> = SERVICES.iter()
+        .filter(|(_, _, port, _)| *port != 8008)
+        .map(|&(name, _, port, _)| (name, port))
+        .collect();
+    assert_eq!(services, stremio_account::ADDONS);
 }

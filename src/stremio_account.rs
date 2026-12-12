@@ -13,12 +13,11 @@ const ACCOUNT: &str = "authKey";
 
 static SYNC_LOCK: Mutex<()> = Mutex::new(());
 
-pub const ADDONS: [(&str, u16); 5] = [
+pub const ADDONS: [(&str, u16); 4] = [
     ("Dublantio", 7001),
     ("Torrentio", 7000),
     ("Subgen", 7861),
     ("Live TV", 7862),
-    ("TV 2008-2016", 8008),
 ];
 
 fn client() -> Result<Client, String> {
