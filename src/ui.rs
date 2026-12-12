@@ -277,6 +277,7 @@ pub enum Icon {
     User,
     Gear,
     List,
+    Stack,
 }
 
 pub fn icon(ui: &mut Ui, kind: Icon, color: Color32) {
@@ -319,6 +320,17 @@ pub fn icon(ui: &mut Ui, kind: Icon, color: Color32) {
                 let t = a as f32 * std::f32::consts::TAU / 8.;
                 let d = vec2(t.cos(), t.sin());
                 p.line_segment([pt(11., 11.) + d * 7., pt(11., 11.) + d * 10.], st);
+            }
+        }
+        Icon::Stack => {
+            // Três camadas empilhadas (dependências).
+            for (i, y) in [5., 11., 17.].into_iter().enumerate() {
+                let pts = vec![pt(11., y - 4.), pt(20., y), pt(11., y + 4.), pt(2., y)];
+                if i == 0 {
+                    p.add(Shape::closed_line(pts, st));
+                } else {
+                    p.add(Shape::line(vec![pt(2., y), pt(11., y + 4.), pt(20., y)], st));
+                }
             }
         }
         Icon::List => {

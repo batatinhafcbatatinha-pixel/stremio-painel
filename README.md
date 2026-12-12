@@ -15,6 +15,7 @@ Na aba Configurações, escolha a pasta que contém os 11 checkouts. Por padrão
 - Instalar na TV: LG webOS (IPv4 e código Developer Mode) ou Samsung Tizen (IPv4 e perfil de assinatura).
 - Gerar pacotes: APK Android e ZIP portátil Windows.
 - Conta Stremio: login na conta e instalação dos addons locais, com o estado de cada servidor e addon.
+- Dependências: tamanho em disco, download e remoção das dependências de cada servidor (npm, build Rust, .venv do Subgen), do app da TV, da CLI LG webOS e da CLI Samsung Tizen (Tizen Studio 6.1 web-cli, instalada em C:\tizen-studio ou em TIZEN_STUDIO).
 - Atividade: logs das operações, com busca e erros destacados.
 - Torrentio: sem banco configurado, usa o catálogo público como fonte e aplica os filtros e a ordenação do nosso fork no PC. Para catálogo próprio, informe DATABASE_URI em Configurações.
 

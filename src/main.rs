@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 use eframe::egui::*;
+mod deps;
 mod process_logs;
 mod stremio_account;
 mod ui;
@@ -56,15 +57,17 @@ enum Page {
     Tv,
     Packages,
     Account,
+    Deps,
     Settings,
     Activity,
 }
 impl Page {
-    const ALL: [Page; 6] = [
+    const ALL: [Page; 7] = [
         Page::Overview,
         Page::Tv,
         Page::Packages,
         Page::Account,
+        Page::Deps,
         Page::Settings,
         Page::Activity,
     ];
@@ -74,6 +77,7 @@ impl Page {
             Page::Tv => "Instalar na TV",
             Page::Packages => "Gerar pacotes",
             Page::Account => "Conta Stremio",
+            Page::Deps => "Dependências",
             Page::Settings => "Configurações",
             Page::Activity => "Atividade",
         }
@@ -84,6 +88,7 @@ impl Page {
             Page::Tv => Icon::Tv,
             Page::Packages => Icon::Package,
             Page::Account => Icon::User,
+            Page::Deps => Icon::Stack,
             Page::Settings => Icon::Gear,
             Page::Activity => Icon::List,
         }
@@ -101,6 +106,10 @@ impl Drop for Job {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+enum DepEvent {
+    Size(&'static str, Option<u64>),
+    Removed(&'static str, Result<(), String>),
 }
 enum AccountEvent {
     Login(Result<String, String>),
@@ -132,6 +141,12 @@ struct App {
     lg: bool,
     log_filter: String,
     git_available: bool,
+    dep_sizes: HashMap<&'static str, Option<u64>>,
+    dep_sizing: HashSet<&'static str>,
+    dep_removing: HashSet<&'static str>,
+    dep_confirm: Option<&'static str>,
+    dep_tx: mpsc::Sender<DepEvent>,
+    dep_rx: mpsc::Receiver<DepEvent>,
 }
 fn valid_ipv4(s: &str) -> bool {
     s.trim()
@@ -214,6 +229,7 @@ impl App {
     fn new() -> Self {
         let (tx, rx) = mpsc::channel();
         let (account_tx, account_rx) = mpsc::channel();
+        let (dep_tx, dep_rx) = mpsc::channel();
         let auth_key = stremio_account::load_session();
         let account_status = if auth_key.is_some() { "Sessão restaurada" } else { "Não conectado" }.to_owned();
         let root = std::env::var_os("STREMIO_ROOT")
@@ -249,6 +265,12 @@ impl App {
                 .creation_flags(0x08000000)
                 .output()
                 .is_ok(),
+            dep_sizes: HashMap::new(),
+            dep_sizing: HashSet::new(),
+            dep_removing: HashSet::new(),
+            dep_confirm: None,
+            dep_tx,
+            dep_rx,
         }
     }
     fn start(&mut self, key: &str) {
@@ -815,6 +837,208 @@ impl App {
             }
         });
     }
+    /// Calcula o tamanho em disco da dependência em segundo plano.
+    fn measure(&mut self, id: &'static str) {
+        let Some(dep) = deps::DEPS.iter().find(|d| d.id == id) else { return };
+        if !self.dep_sizing.insert(id) { return; }
+        let path = deps::dir(&self.root, dep);
+        let tx = self.dep_tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(DepEvent::Size(id, deps::size(&path)));
+        });
+    }
+    fn dep_events(&mut self) {
+        while let Ok(event) = self.dep_rx.try_recv() {
+            match event {
+                DepEvent::Size(id, size) => {
+                    self.dep_sizing.remove(id);
+                    self.dep_sizes.insert(id, size);
+                }
+                DepEvent::Removed(id, result) => {
+                    self.dep_removing.remove(id);
+                    let key = format!("dep:{id}");
+                    match result {
+                        Ok(()) => {
+                            self.states.remove(&key);
+                            self.logs.push(format!("[{key}] Dependência removida."));
+                        }
+                        Err(e) => {
+                            self.states.insert(key.clone(), "Falhou".into());
+                            self.logs.push(format!("[{key}] {e}"));
+                        }
+                    }
+                    self.measure(id);
+                }
+            }
+        }
+    }
+    fn dep_downloading(&self, dep: &deps::Dep) -> bool {
+        self.is_running(&format!("dep:{}", dep.id))
+            || (dep.id == "webos" && self.is_running("clone:stremio-tv-tools"))
+    }
+    /// Motivo para não baixar nem remover agora: quem usa a dependência está rodando.
+    fn dep_in_use(&self, dep: &deps::Dep) -> Option<String> {
+        if self.dep_removing.contains(dep.id) {
+            Some("Remoção em andamento".into())
+        } else if self.dep_downloading(dep) {
+            Some("Download em andamento".into())
+        } else if SERVICES.iter().any(|s| s.0 == dep.used_by) && self.is_running(dep.used_by) {
+            Some(format!("Pare o servidor {} antes", dep.used_by))
+        } else if dep.used_by == "Instalar na TV" && self.is_running("tv") {
+            Some("Aguarde a instalação na TV terminar".into())
+        } else {
+            None
+        }
+    }
+    fn deps_page(&mut self, ui: &mut Ui) {
+        page_header(ui, "Dependências", "Baixe, remova e veja quanto cada servidor ocupa em disco.");
+        for dep in &deps::DEPS {
+            if !self.dep_sizes.contains_key(dep.id) {
+                self.measure(dep.id);
+            }
+        }
+        let installed = deps::DEPS.iter().filter(|d| deps::installed(&self.root, d)).count();
+        let total: u64 = self.dep_sizes.values().flatten().sum();
+        let pending = !self.dep_sizing.is_empty();
+        ui.columns(2, |cols| {
+            stat_card(&mut cols[0], "INSTALADAS", &format!("{installed}/{}", deps::DEPS.len()), "dependências prontas", GREEN);
+            stat_card(
+                &mut cols[1],
+                "EM DISCO",
+                &deps::human(total),
+                if pending { "calculando…" } else { "somando todas as dependências" },
+                BLUE,
+            );
+        });
+        ui.add_space(26.);
+        let mut refresh = false;
+        section(ui, "Servidores e ferramentas", "Remover libera espaço; baixe de novo quando precisar.", |ui| {
+            let wait = pending.then_some("Cálculo em andamento");
+            refresh = button_ex(ui, "Atualizar tamanhos", Tone::Secondary, 0., wait).clicked();
+        });
+        if refresh {
+            for dep in &deps::DEPS {
+                self.measure(dep.id);
+            }
+        }
+        for dep in &deps::DEPS {
+            self.dep_row(ui, dep);
+            ui.add_space(8.);
+        }
+        ui.add_space(6.);
+        callout(
+            ui,
+            "Tizen CLI",
+            &format!(
+                "Instala o Tizen Studio web-cli em {} (ou na pasta de TIZEN_STUDIO). Remover apaga essa pasta inteira; \
+                 certificados ficam em tizen-studio-data e são preservados. Para a TV Samsung, configure o perfil \
+                 de assinatura depois da instalação.",
+                deps::tizen_dir().display()
+            ),
+            BLUE,
+        );
+    }
+    fn dep_row(&mut self, ui: &mut Ui, dep: &'static deps::Dep) {
+        let key = format!("dep:{}", dep.id);
+        let present = deps::installed(&self.root, dep);
+        let downloading = self.dep_downloading(dep);
+        let removing = self.dep_removing.contains(dep.id);
+        let failed = self.states.get(&key).is_some_and(|s| s == "Falhou");
+        let (state, color) = if removing {
+            ("Removendo…", RED)
+        } else if downloading {
+            ("Baixando…", PURPLE)
+        } else if failed {
+            ("Falhou", RED)
+        } else if present {
+            ("Instalada", GREEN)
+        } else {
+            ("Não instalada", AMBER)
+        };
+        let size = if self.dep_sizing.contains(dep.id) {
+            "calculando…".to_owned()
+        } else {
+            match self.dep_sizes.get(dep.id) {
+                Some(Some(n)) => deps::human(*n),
+                _ => "—".to_owned(),
+            }
+        };
+        let path = deps::dir(&self.root, dep);
+        let in_use = self.dep_in_use(dep);
+        card_accent(ui, color, |ui| {
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.dep_confirm == Some(dep.id) {
+                        if button_ex(ui, "Cancelar", Tone::Secondary, 96., None).clicked() {
+                            self.dep_confirm = None;
+                        }
+                        if button_ex(ui, "Confirmar", Tone::Danger, 96., in_use.as_deref())
+                            .on_hover_text(format!("Apaga {}", path.display()))
+                            .clicked()
+                        {
+                            self.dep_confirm = None;
+                            self.dep_removing.insert(dep.id);
+                            self.states.remove(&key);
+                            self.logs.push(format!("[{key}] Removendo {}", path.display()));
+                            let root = self.root.clone();
+                            let tx = self.dep_tx.clone();
+                            std::thread::spawn(move || {
+                                let _ = tx.send(DepEvent::Removed(dep.id, deps::remove(&root, dep)));
+                            });
+                        }
+                    } else if downloading {
+                        if button_ex(ui, "Cancelar", Tone::Danger, 96., None).clicked() {
+                            if dep.id == "webos" && self.is_running("clone:stremio-tv-tools") {
+                                self.stop("clone:stremio-tv-tools");
+                            } else {
+                                self.stop(&key);
+                            }
+                        }
+                        ui.spinner();
+                    } else {
+                        let removable = path.is_dir();
+                        let no_remove = in_use.clone().or_else(|| (!removable).then(|| "Nada para remover".into()));
+                        if button_ex(ui, "Remover", Tone::Danger, 96., no_remove.as_deref()).clicked() {
+                            self.dep_confirm = Some(dep.id);
+                        }
+                        let missing = dep
+                            .project
+                            .filter(|p| !self.root.join(p).is_dir())
+                            .map(|p| format!("Clone o projeto {p} primeiro"));
+                        let no_download = in_use
+                            .clone()
+                            .or(missing)
+                            .or_else(|| present.then(|| "Já instalada".into()));
+                        if button_ex(ui, "Baixar", Tone::Primary, 96., no_download.as_deref()).clicked() {
+                            self.start(&key);
+                        }
+                    }
+                    text(ui, &size, TEXT, if present { INK } else { MUTED });
+                    badge(ui, state, color);
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                text(ui, dep.name, 16., INK);
+                                text(ui, format!("· {}", dep.used_by), SMALL, PURPLE);
+                            });
+                            text_truncated(ui, dep.detail, SMALL, MUTED);
+                            text_truncated(ui, &path.display().to_string(), CAPTION, PLACEHOLDER);
+                        });
+                    });
+                });
+            });
+            if self.dep_confirm == Some(dep.id) {
+                field_note(ui, "Confirme para apagar a pasta. Dá para baixar de novo depois.", AMBER);
+            } else if failed {
+                ui.horizontal(|ui| {
+                    text(ui, "A operação falhou. Veja os detalhes em", SMALL, RED);
+                    if ui.link(RichText::new("Atividade").size(SMALL).color(PURPLE)).clicked() {
+                        self.page = Page::Activity;
+                    }
+                });
+            }
+        });
+    }
     fn settings_page(&mut self, ui: &mut Ui) {
         page_header(ui, "Configurações", "Mantenha os checkouts e serviços organizados.");
         card(ui, |ui| {
@@ -835,10 +1059,12 @@ impl App {
                                 .truncate(),
                         );
                     });
-                let busy = (!self.jobs.is_empty()).then_some("Pare os processos em execução antes de trocar a pasta");
+                let busy = (!self.jobs.is_empty() || !self.dep_removing.is_empty())
+            .then_some("Pare os processos em execução antes de trocar a pasta");
                 if button_ex(ui, "Escolher pasta", Tone::Secondary, 140., busy).clicked() {
                     if let Some(p) = rfd::FileDialog::new().set_directory(&self.root).pick_folder() {
                         self.root = p;
+                        self.dep_sizes.clear();
                     }
                 }
             });
@@ -953,6 +1179,7 @@ impl eframe::App for App {
             self.logs.drain(..self.logs.len() - 800);
         }
         self.account_events();
+        self.dep_events();
         let mut newly_online = Vec::new();
         let mut finished = vec![];
         for (k, j) in &mut self.jobs {
@@ -973,6 +1200,11 @@ impl eframe::App for App {
         if self.auto_install { for (name, port) in newly_online { self.sync_addon(&name, port); } }
         for (k, ok) in finished {
             self.jobs.remove(&k);
+            if let Some(dep) = deps::DEPS.iter().find(|d| {
+                k.strip_prefix("dep:") == Some(d.id) || (d.id == "webos" && k == "clone:stremio-tv-tools")
+            }) {
+                self.measure(dep.id);
+            }
             self.states
                 .insert(k, if ok { "Concluído" } else { "Falhou" }.into());
         }
@@ -993,6 +1225,7 @@ impl eframe::App for App {
                         Page::Tv => self.tv_page(ui),
                         Page::Packages => self.packages_page(ui),
                         Page::Account => self.account_page(ui),
+                        Page::Deps => self.deps_page(ui),
                         Page::Settings => self.settings_page(ui),
                         Page::Activity => {}
                     }

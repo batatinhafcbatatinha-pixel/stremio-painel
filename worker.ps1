@@ -10,6 +10,46 @@ function Frontend {
         & npx --yes $pm install --frozen-lockfile; Check
     }
 }
+function NpmInstall { if (Test-Path package-lock.json) { npm ci --no-audit --no-fund } else { npm install --no-audit --no-fund }; Check }
+# Dependency downloads (Dependências page). Only known ids; paths are fixed here.
+if ($Action.StartsWith('dep:')) {
+    switch ($Action.Substring(4)) {
+        'dublantio' { Go Dublantio; NpmInstall }
+        'torrentio' { Go torrentio-scraper; cargo build --release -p torrentio-addon; Check }
+        'subgen' {
+            Go stremio-subgen
+            if (!(Test-Path .venv/Scripts/python.exe)) { python -m venv .venv; Check }
+            & .venv/Scripts/python.exe -m pip install -r requirements.txt; Check
+        }
+        'livetv' { Go stremio-livetv; NpmInstall }
+        'tv-app' { Go stremio-tv; Frontend }
+        'webos' {
+            # Without the tools package, create it exactly like "Preparar" does.
+            if (Test-Path -LiteralPath (Join-Path $Root stremio-tv-tools)) { Go stremio-tv-tools; NpmInstall }
+            else { $Action = 'clone:stremio-tv-tools' }
+        }
+        'tizen' {
+            $sdk = if ($env:TIZEN_STUDIO) { $env:TIZEN_STUDIO } else { 'C:\tizen-studio' }
+            if (Test-Path -LiteralPath "$sdk\tools\ide\bin\tizen.bat") { Write-Output "Tizen CLI already installed: $sdk"; exit 0 }
+            if (Test-Path -LiteralPath $sdk) { throw "Destination already exists: $sdk" }
+            $version = '6.1'
+            $name = "web-cli_Tizen_Studio_${version}_windows-64.exe"
+            $url = "https://download.tizen.org/sdk/Installer/tizen-studio_$version/$name"
+            $installer = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N') + '-' + $name)
+            Write-Output "Downloading $url (~280 MB)"
+            $ProgressPreference = 'SilentlyContinue'
+            try {
+                Invoke-WebRequest -Uri $url -OutFile $installer
+                Write-Output "Installing Tizen CLI in $sdk"
+                & $installer --accept-license $sdk; Check
+            } finally { Remove-Item -LiteralPath $installer -ErrorAction SilentlyContinue }
+            if (!(Test-Path -LiteralPath "$sdk\tools\ide\bin\tizen.bat")) { throw 'Tizen CLI not found after installation' }
+            Write-Output "Tizen CLI installed: $sdk"
+        }
+        default { throw 'Unknown dependency' }
+    }
+    if (!$Action.StartsWith('clone:')) { Write-Output 'Dependency ready.'; exit 0 }
+}
 # Only known projects can be cloned; never derive paths from arbitrary input.
 if ($Action.StartsWith('clone:')) {
     $project = $Action.Substring(6)
