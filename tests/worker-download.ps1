@@ -6,19 +6,25 @@ if ($Scenario) {
     function Get-Command {
         param($Name, $CommandType, $ErrorAction)
         if ($Name -ne 'git') { throw "Unexpected command: $Name" }
-        if ($Scenario -in @('git', 'git-failure')) { 'git.exe' }
+        if ($Scenario -in @('git', 'git-failure', 'core-git')) { 'git.exe' }
     }
     function git {
         if ($Scenario -eq 'git-failure') { $global:LASTEXITCODE = 1; return }
         if ($args[0] -ne 'clone' -or $args[2] -ne '--recurse-submodules') { throw 'Clone arguments changed' }
+        if ($Scenario -eq 'core-git' -and ($args -join ' ') -notmatch '--branch stremio-core-web-v0\.68\.0 .*github\.com/Stremio/stremio-core\.git ') {
+            throw "Core not cloned at the TV's version: $args"
+        }
         New-Item -ItemType Directory -Path $args[-1] | Out-Null
         Set-Content -LiteralPath (Join-Path $args[-1] 'cloned.txt') -Value 'git'
         $global:LASTEXITCODE = 0
     }
     function Invoke-WebRequest {
         param($Uri, $OutFile)
-        if ($Scenario -ne 'no-git') { throw 'Download must only run without Git' }
-        if ($Uri -ne 'https://github.com/batatinhafcbatatinha-pixel/Dublantio/archive/HEAD.zip') {
+        if ($Scenario -notin @('no-git', 'core-zip')) { throw 'Download must only run without Git' }
+        $expected = if ($Scenario -eq 'core-zip') {
+            'https://github.com/Stremio/stremio-core/archive/refs/tags/stremio-core-web-v0.68.0.zip'
+        } else { 'https://github.com/batatinhafcbatatinha-pixel/Dublantio/archive/HEAD.zip' }
+        if ($Uri -ne $expected) {
             throw "Unexpected download URL: $Uri"
         }
         $fixture = Join-Path $Root 'fixture/Dublantio-main'
@@ -26,28 +32,35 @@ if ($Scenario) {
         Set-Content -LiteralPath (Join-Path $fixture 'package.json') -Value '{"name":"fixture"}'
         Compress-Archive -LiteralPath $fixture -DestinationPath $OutFile
     }
-    & "$PSScriptRoot/../worker.ps1" -Root $Root -Action 'clone:Dublantio'
+    $project = if ($Scenario -like 'core-*') { 'stremio-core' } else { 'Dublantio' }
+    & "$PSScriptRoot/../worker.ps1" -Root $Root -Action "clone:$project"
     exit $LASTEXITCODE
 }
 
 $testRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('stremio-download-test-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $testRoot | Out-Null
-foreach ($case in @('no-git', 'git', 'git-failure', 'existing')) {
+foreach ($case in @('no-git', 'git', 'git-failure', 'existing', 'core-git', 'core-zip')) {
     $workspace = Join-Path $testRoot $case
     New-Item -ItemType Directory -Path $workspace | Out-Null
     $destination = Join-Path $workspace 'Dublantio'
+    if ($case -like 'core-*') {
+        $destination = Join-Path $workspace 'stremio-core'
+        New-Item -ItemType Directory -Path (Join-Path $workspace 'stremio-tv') | Out-Null
+        Set-Content -LiteralPath (Join-Path $workspace 'stremio-tv/package.json') -Value '{"dependencies":{"@stremio/stremio-core-web":"0.68.0"}}'
+    }
     if ($case -eq 'existing') {
         New-Item -ItemType Directory -Path $destination | Out-Null
         Set-Content -LiteralPath (Join-Path $destination 'keep.txt') -Value 'keep'
     }
     $output = 'go' | & pwsh -NoProfile -File $PSCommandPath -Scenario $case -Root $workspace 2>&1
     $success = $LASTEXITCODE -eq 0
-    if ($success -ne ($case -in @('no-git', 'git'))) { throw "Unexpected result for ${case}: $output" }
+    if ($success -ne ($case -notin @('git-failure', 'existing'))) { throw "Unexpected result for ${case}: $output" }
     switch ($case) {
         'no-git' {
             if (!(Test-Path -LiteralPath (Join-Path $destination 'package.json'))) { throw 'Archive not flattened' }
             if (@(Get-ChildItem -LiteralPath $workspace -Filter '.clone-*').Count) { throw 'Temporary files remain' }
         }
+        { $_ -in @('core-git', 'core-zip') } { if (!(Test-Path -LiteralPath $destination)) { throw 'Core not published' } }
         'git' { if (!(Test-Path -LiteralPath (Join-Path $destination 'cloned.txt'))) { throw 'Clone not used' } }
         'git-failure' { if (Test-Path -LiteralPath $destination) { throw 'Failed clone published' } }
         'existing' {

@@ -62,7 +62,16 @@ if ($Action.StartsWith('clone:')) {
     if (!(Test-Path -LiteralPath $Root -PathType Container)) { throw 'Workspace does not exist' }
     $staging = Join-Path $Root ('.clone-' + $project + '-' + [guid]::NewGuid().ToString('N'))
     $url = "https://github.com/batatinhafcbatatinha-pixel/$project.git"
-    if ($project -eq 'stremio-core') { $url = 'https://github.com/Stremio/stremio-core.git' }
+    $tag = $null
+    if ($project -eq 'stremio-core') {
+        $url = 'https://github.com/Stremio/stremio-core.git'
+        # The TV build (build-core-legacy.js) needs the tag of the core version stremio-tv uses.
+        $tvPackage = Join-Path $Root 'stremio-tv/package.json'
+        if (Test-Path -LiteralPath $tvPackage) {
+            $version = (Get-Content -LiteralPath $tvPackage -Raw | ConvertFrom-Json).dependencies.'@stremio/stremio-core-web'
+            if ($version -match '^\d+\.\d+\.\d+$') { $tag = "stremio-core-web-v$version" }
+        }
+    }
     $env:GIT_TERMINAL_PROMPT = '0'
     $env:GCM_INTERACTIVE = 'Never'
     # Publish only completed projects. Interrupted downloads never appear as installed.
@@ -75,12 +84,14 @@ if ($Action.StartsWith('clone:')) {
             Check
         } finally { Pop-Location }
     } elseif (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
-        Write-Output "Cloning $url"
-        & git clone --progress --recurse-submodules -- $url $staging
+        $cloneArgs = @('clone', '--progress', '--recurse-submodules')
+        if ($tag) { $cloneArgs += @('--branch', $tag) }
+        Write-Output "Cloning $url $tag"
+        & git @cloneArgs -- $url $staging
         Check
     } else {
         # HEAD follows the default branch, including repositories that still use master.
-        $archiveUrl = $url.Substring(0, $url.Length - 4) + '/archive/HEAD.zip'
+        $archiveUrl = $url.Substring(0, $url.Length - 4) + $(if ($tag) { "/archive/refs/tags/$tag.zip" } else { '/archive/HEAD.zip' })
         $archive = $staging + '.zip'
         Write-Output "Git not found. Downloading $archiveUrl"
         Invoke-WebRequest -Uri $archiveUrl -OutFile $archive
