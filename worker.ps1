@@ -59,7 +59,7 @@ if ($Action.StartsWith('clone:')) {
     $project = $Action.Substring(6)
     $projects = @('stremio-tv', 'stremio-web', 'torrentio-scraper',
         'stremio-subgen', 'tv-2008-2016', 'stremio-mobile',
-        'stremio-livetv', 'Dublantio', 'stremio-shell-ng', 'stremio-core', 'stremio-tv-tools')
+        'stremio-livetv', 'Dublantio', 'stremio-native', 'stremio-core', 'stremio-tv-tools')
     if ($project -cnotin $projects) { throw 'Unknown clone project' }
     $destination = Join-Path $Root $project
     if (Test-Path -LiteralPath $destination) { throw "Destination already exists: $destination" }
@@ -143,7 +143,7 @@ switch ($Action) {
     python -u servidor.py 8008; Check
  }
  'apk' { Go stremio-mobile/android; & .\gradlew.bat assembleRelease --no-daemon --console=plain; Check; $files = @(Get-ChildItem app/build/outputs/apk/release/*.apk); if (!$files) { throw 'APK not found' }; $files.FullName }
- 'zip' { Go stremio-web; Frontend; npm run build; Check; Go stremio-shell-ng; $env:CARGO_TARGET_DIR=Join-Path (Get-Location) target; cargo build --release; Check; & .\scripts\fork-assets.ps1 -WebBuild (Join-Path $Root stremio-web/build) -Package; if (!(Test-Path dist/StremioFork-portable.zip)) { throw 'ZIP not found' }; (Resolve-Path dist/StremioFork-portable.zip).Path }
+ 'zip' { Go stremio-native; & .\package.ps1; Check; if (!(Test-Path dist/stremio-native-windows-x64.zip)) { throw 'ZIP not found' }; (Resolve-Path dist/stremio-native-windows-x64.zip).Path }
  'tv' {
     $parsed = [System.Net.IPAddress]::Parse($IP)
 

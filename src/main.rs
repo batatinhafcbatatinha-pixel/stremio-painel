@@ -49,7 +49,7 @@ const PROJECTS: [&str; 11] = [
     "stremio-core",
     "stremio-livetv",
     "Dublantio",
-    "stremio-shell-ng",
+    "stremio-native",
 ];
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -687,7 +687,7 @@ impl App {
         page_header(ui, "Gerar pacotes", "Compile o seu fork para outras plataformas.");
         for (k, title, desc, folder, out) in [
             ("apk", "Android", "APK release por arquitetura", "stremio-mobile", "stremio-mobile/android/app/build/outputs/apk/release"),
-            ("zip", "Windows", "ZIP portátil com executável", "stremio-shell-ng", "stremio-shell-ng/dist"),
+            ("zip", "Windows", "ZIP portátil, app nativo", "stremio-native", "stremio-native/dist"),
         ] {
             let present = self.root.join(folder).is_dir();
             let out_dir = self.root.join(out);
