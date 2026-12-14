@@ -1,39 +1,33 @@
+**English** | [Português (Brasil)](README.pt-BR.md)
+
 # Stremio Control Center
 
-Painel desktop nativo para Windows construído em Rust com egui. O executável incorpora o worker PowerShell; Python não é necessário para abrir o painel.
+A Windows desktop panel, in Rust with egui, for running the fork's services and installing it on TVs from one place. The PowerShell worker is built into the executable, so you don't need Python to open it.
 
-## Compilar e abrir
+## Build and open
 
 ```powershell
 cargo build --release
 .\target\release\stremio-painel.exe
 ```
 
-Na aba Configurações, escolha a pasta que contém os 11 checkouts. Por padrão o painel usa A:\Projetos ou a variável STREMIO_ROOT.
+In Settings, pick the folder where the fork's repositories live (or set `STREMIO_ROOT`).
 
-- Visão geral: monitoramento de cinco serviços com início/parada e status de porta.
-- Instalar na TV: LG webOS (IPv4 e código Developer Mode) ou Samsung Tizen (IPv4 e perfil de assinatura).
-- Gerar pacotes: APK Android e ZIP portátil Windows.
-- Conta Stremio: login na conta e instalação dos addons locais (Dublantio, Torrentio, Subgen, Live TV e TV 2008-2016), com o estado de cada servidor e addon. Se o IP do PC mudar, a sincronização troca o endereço antigo do mesmo addon em vez de deixar uma cópia sem resposta na conta.
-- TV 2008-2016: o painel sempre roda a branch `stremio-addon`, que tem o addon do Stremio (a `main` é só a TV no navegador). Ao iniciar, troca para ela se a pasta estiver em outra branch sem alterações locais e instala o `yt-dlp` se faltar.
-- Dependências: tamanho em disco, download e remoção das dependências de cada servidor (npm, build Rust, .venv do Subgen), do app da TV, da CLI LG webOS e da CLI Samsung Tizen (Tizen Studio 6.1 web-cli, instalada em C:\tizen-studio ou em TIZEN_STUDIO).
-- Atividade: logs das operações, com busca e erros destacados.
-- Torrentio: sem banco configurado, usa o catálogo público como fonte e aplica os filtros e a ordenação do nosso fork no PC. Para catálogo próprio, informe DATABASE_URI em Configurações.
+## What it does
 
-O painel usa Windows Job Objects para encerrar as árvores de processos iniciadas por ele. PowerShell 7 e as ferramentas exigidas pelos checkouts são necessários para executar as tarefas. Os serviços Python continuam precisando do próprio ambiente Python.
+- **Overview:** start, stop and watch the local services, with the status of each port.
+- **Install on a TV:** LG webOS (IP and Developer Mode passphrase) or Samsung Tizen (IP and signing profile).
+- **Build packages:** the Android APK and the portable Windows zip of the native app.
+- **Stremio account:** sign in and install the local addons (Torrentio, Subgen, Live TV and others), with the state of each server and addon. If the PC's IP changes, syncing replaces the old address of the same addon instead of leaving a dead copy in the account.
+- **Dependencies:** disk size, download and removal of each service's dependencies (npm, Rust builds, Subgen's `.venv`), the TV app, LG's webOS CLI and Samsung's Tizen CLI.
+- **Activity:** logs of every operation, searchable, with errors highlighted.
 
-Os builds completos e a instalação na TV dependem de SDKs e de um dispositivo disponível.
+Processes started by the panel are tied to Windows Job Objects, so closing it ends their whole process tree. You need PowerShell 7 and the tools each project uses. Python services still need their own Python environment, and TV installs need the SDKs and a TV on the network.
 
-## Projetos ausentes
+## Missing projects
 
-Use **Clonar** na lista de servidores ou em **Configurações → Projetos detectados**. Quando o Git não está instalado, o botão muda para **Baixar** e o painel baixa e extrai o ZIP da branch padrão do repositório. Com Git instalado, continua clonando com submódulos. O painel baixa os repositórios de `batatinhafcbatatinha-pixel`, incluindo seus forks. `stremio-core` usa `Stremio/stremio-core`; para `stremio-tv-tools`, **Preparar** cria o pacote local e instala as ferramentas npm. Node.js/npm é necessário para preparar ferramentas.
+Use Clone in the server list or in Settings › Detected projects. Without Git installed the button becomes Download, and the panel fetches and extracts the zip of the default branch instead (no history or submodules, so some projects may need extra setup). Existing folders are never overwritten. Follow the progress in Activity.
 
-O download ZIP não inclui histórico Git nem o conteúdo de submódulos; projetos que dependem deles podem precisar de preparação adicional. A detecção do botão acontece ao abrir o painel.
+## Torrentio on other devices
 
-Acompanhe a operação em **Atividade**. Pastas existentes nunca são substituídas. O projeto fica disponível somente após a conclusão; uma operação interrompida pode deixar uma pasta temporária `.clone-*` no workspace.
-
-
-Para instalar o Torrentio Fork em outra máquina/TV da mesma rede, abra
-http://IP-DO-PC:7000/sort=qualitysmallest/configure e instale na conta Stremio usada
-na TV. O servidor precisa continuar aberto no PC. O catálogo público é uma
-dependência desse modo; os ajustes do fork são executados localmente.
+To use the Torrentio fork on another device on the same network, open `http://PC_IP:7000/sort=qualitysmallest/configure` and install it in the Stremio account that device uses. The panel has to stay open on the PC. Without a database of its own (`DATABASE_URI` in Settings), it uses the public catalog as its source and applies the fork's filters and sorting locally.
