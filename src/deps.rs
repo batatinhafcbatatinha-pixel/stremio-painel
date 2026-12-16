@@ -18,14 +18,16 @@ pub struct Dep {
 }
 
 pub const TIZEN: &str = "tizen";
+pub const STREAMING: &str = "streaming";
 
-pub static DEPS: [Dep; 7] = [
+pub static DEPS: [Dep; 8] = [
     Dep { id: "dublantio", name: "Pacotes npm", used_by: "Dublantio", detail: "Node.js · npm ci", project: Some("Dublantio"), dir: "Dublantio/node_modules", marker: "express" },
     Dep { id: "torrentio", name: "Build Rust (release)", used_by: "Torrentio", detail: "Cargo · compila o torrentio-addon", project: Some("torrentio-scraper"), dir: "torrentio-scraper/target", marker: "release/torrentio-addon.exe" },
     Dep { id: "subgen", name: "Ambiente Python (.venv)", used_by: "Subgen", detail: "Python · pip install -r requirements.txt", project: Some("stremio-subgen"), dir: "stremio-subgen/.venv", marker: "Scripts/python.exe" },
     Dep { id: "livetv", name: "Pacotes npm", used_by: "Live TV", detail: "Node.js · npm", project: Some("stremio-livetv"), dir: "stremio-livetv/node_modules", marker: "" },
     Dep { id: "tv-app", name: "Pacotes do app da TV", used_by: "Instalar na TV", detail: "Frontend do stremio-tv", project: Some("stremio-tv"), dir: "stremio-tv/node_modules", marker: "webpack/bin/webpack.js" },
     Dep { id: "webos", name: "CLI LG webOS (ares)", used_by: "Instalar na TV", detail: "@webos-tools/cli via npm", project: None, dir: "stremio-tv-tools/node_modules", marker: ".bin/ares-install.cmd" },
+    Dep { id: STREAMING, name: "Servidor de streaming", used_by: "Streaming", detail: "server.js 4.23.0 (dl.strem.io) + FFmpeg 9.1 · SHA-256 conferido", project: None, dir: "stremio-streaming-server", marker: "server.js" },
     Dep { id: TIZEN, name: "CLI Samsung Tizen", used_by: "Instalar na TV", detail: "Tizen Studio 6.1 web-cli · download.tizen.org", project: None, dir: "", marker: "tools/ide/bin/tizen.bat" },
 ];
 
@@ -80,6 +82,8 @@ pub fn remove(root: &Path, dep: &Dep) -> Result<(), String> {
     }
     let looks_right = if dep.id == TIZEN {
         d.join("sdk.info").is_file() || d.join(dep.marker).is_file()
+    } else if dep.id == STREAMING {
+        d == root.join(dep.dir) && (d.join("server.js").is_file() || d.join("ffmpeg.exe").is_file() || d.join("ffmpeg.zip.part").is_file())
     } else {
         root.join(dep.dir.split('/').next().unwrap_or_default()).is_dir()
             && d.file_name().is_some_and(|n| matches!(n.to_str(), Some("node_modules" | "target" | ".venv")))

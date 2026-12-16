@@ -9,14 +9,16 @@ use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
     os::windows::{io::AsRawHandle, process::CommandExt},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
     time::Duration,
 };
 use ui::*;
 use winapi::um::{handleapi::CloseHandle, jobapi2::*, winnt::*};
-const SERVICES: [(&str, &str, u16, &str); 5] = [
+/// Services the panel runs. An empty folder marks the streaming server, which the
+/// panel downloads itself (Dependências) instead of a project folder.
+const SERVICES: [(&str, &str, u16, &str); 6] = [
     (
         "Dublantio",
         "Dublantio",
@@ -37,7 +39,16 @@ const SERVICES: [(&str, &str, u16, &str); 5] = [
         8008,
         "Programação nostálgica",
     ),
+    (STREAMING, "", 11470, "Toca os torrents na TV pelo PC: faixa de quadros e conversão de formatos"),
 ];
+const STREAMING: &str = "Streaming";
+
+/// Whether the streaming server (official `server.js` and FFmpeg, downloaded under
+/// Dependências) is there. Without a streaming server the TV cannot play torrents
+/// unless it uses its own (stremio-tv's TV server).
+fn streaming_ready(root: &Path) -> bool {
+    deps::DEPS.iter().any(|d| d.id == deps::STREAMING && deps::installed(root, d))
+}
 const PROJECTS: [&str; 11] = [
     "stremio-tv",
     "stremio-web",
@@ -114,6 +125,7 @@ enum DepEvent {
 enum AccountEvent {
     Login(Result<String, String>),
     Addon(String, Result<String, String>),
+    Removed(String, Result<String, String>),
 }
 struct App {
     email: String,
@@ -124,6 +136,10 @@ struct App {
     auto_install: bool,
     login_pending: bool,
     sync_pending: HashSet<String>,
+    /// Addons to sync once their port opens (a first build can take minutes).
+    sync_on_online: HashSet<String>,
+    /// Real-Debrid API key for the Torrentio Fork RD addon (Credential Manager).
+    debrid_key: String,
     addon_states: HashMap<String, String>,
     account_tx: mpsc::Sender<AccountEvent>,
     account_rx: mpsc::Receiver<AccountEvent>,
@@ -175,33 +191,74 @@ impl App {
             let _ = tx.send(AccountEvent::Login(stremio_account::login(&email, &password)));
         });
     }
-    fn sync_addon(&mut self, name: &str, port: u16) {
-        if !stremio_account::ADDONS.contains(&(name, port)) { return; }
+    fn sync_addon(&mut self, name: &str) {
+        let Some(addon) = stremio_account::find(name) else { return; };
         let Some(key) = self.auth_key.clone() else { return; };
         if self.sync_pending.contains(name) { return; }
         let host = self.host.trim().to_owned();
         if !host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| !ip.is_loopback() && !ip.is_unspecified()) {
             self.addon_states.insert(name.into(), "IPv4 inválido".into()); return;
         }
+        if addon.debrid && self.debrid_key.is_empty() {
+            self.addon_states.insert(name.into(), "Sem chave RD".into()); return;
+        }
         self.sync_pending.insert(name.into());
         self.addon_states.insert(name.into(), "Sincronizando...".into());
         let name = name.to_owned();
+        let debrid_key = self.debrid_key.clone();
         let tx = self.account_tx.clone();
         std::thread::spawn(move || {
-            let result = stremio_account::install_addon(&key, &host, port);
+            let result = stremio_account::install_addon(&key, &host, addon, &debrid_key);
             let _ = tx.send(AccountEvent::Addon(name, result));
         });
     }
+    fn remove_addon(&mut self, name: &str) {
+        let Some(addon) = stremio_account::find(name) else { return; };
+        let Some(key) = self.auth_key.clone() else { return; };
+        if !self.sync_pending.insert(name.into()) { return; }
+        self.sync_on_online.remove(name);
+        self.addon_states.insert(name.into(), "Removendo...".into());
+        let name = name.to_owned();
+        let tx = self.account_tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(AccountEvent::Removed(name, stremio_account::uninstall_addon(&key, addon)));
+        });
+    }
+    /// Addons installed without asking: all of them, the RD one once it has a key.
+    fn installs_on_its_own(&self, addon: &stremio_account::Addon) -> bool {
+        !addon.debrid || !self.debrid_key.is_empty()
+    }
     fn sync_all(&mut self) {
-        for (name, port) in stremio_account::ADDONS {
-            if self.states.get(name).map(String::as_str) == Some("Online") { self.sync_addon(name, port); }
+        for addon in stremio_account::ADDONS {
+            if self.installs_on_its_own(&addon) && self.states.get(addon.service).map(String::as_str) == Some("Online") {
+                self.sync_addon(addon.name);
+            }
+        }
+    }
+    /// Syncs `name` now if its server answers, or as soon as its port opens.
+    fn sync_when_online(&mut self, name: &str) {
+        let Some(addon) = stremio_account::find(name) else { return; };
+        if self.auth_key.is_none() || !self.jobs.contains_key(addon.service) { return; }
+        if self.states.get(addon.service).map(String::as_str) == Some("Online") {
+            self.sync_addon(name);
+        } else {
+            self.sync_on_online.insert(name.into());
+            self.addon_states.insert(name.into(), "Aguardando servidor".into());
         }
     }
     fn start_all(&mut self, install: bool) {
-        for (name, _, port, _) in SERVICES {
-            if install && !stremio_account::ADDONS.contains(&(name, port)) { continue; }
+        for (name, _, _, _) in SERVICES {
             self.start(name);
-            if install && self.jobs.contains_key(name) { self.sync_addon(name, port); }
+        }
+        if !install { return; }
+        for addon in stremio_account::ADDONS {
+            if self.installs_on_its_own(&addon) { self.sync_when_online(addon.name); }
+        }
+    }
+    /// Forgets the syncs waiting on `service`, which stopped before its port opened.
+    fn drop_waiting_syncs(&mut self, service: &str) {
+        for addon in stremio_account::ADDONS.iter().filter(|a| a.service == service) {
+            if self.sync_on_online.remove(addon.name) { self.addon_states.remove(addon.name); }
         }
     }
     fn account_events(&mut self) {
@@ -219,6 +276,15 @@ impl App {
                     let (state, message) = match result {
                         Ok(message) => ("Instalado", message),
                         Err(message) => ("Falha na instalação", message),
+                    };
+                    self.addon_states.insert(name.clone(), state.into());
+                    self.logs.push(format!("[{name}] {message}"));
+                }
+                AccountEvent::Removed(name, result) => {
+                    self.sync_pending.remove(&name);
+                    let (state, message) = match result {
+                        Ok(message) => ("Não instalado", message),
+                        Err(message) => ("Falha na remoção", message),
                     };
                     self.addon_states.insert(name.clone(), state.into());
                     self.logs.push(format!("[{name}] {message}"));
@@ -244,6 +310,8 @@ impl App {
             auto_install: true,
             login_pending: false,
             sync_pending: HashSet::new(),
+            sync_on_online: HashSet::new(),
+            debrid_key: stremio_account::load_debrid_key(),
             addon_states: HashMap::new(),
             account_tx,
             account_rx,
@@ -296,8 +364,15 @@ impl App {
             )
             .is_ok()
             {
-                return Err(format!("Porta {port} já ocupada."));
+                return Err(if key == STREAMING {
+                    format!("Porta {port} já ocupada: outro servidor de streaming (o Stremio desktop, por exemplo) já está aberto e serve a TV.")
+                } else {
+                    format!("Porta {port} já ocupada.")
+                });
             }
+        }
+        if key == STREAMING && !streaming_ready(&self.root) {
+            return Err("Servidor de streaming não instalado: baixe-o em Dependências.".into());
         }
         let path = std::env::temp_dir().join(format!("stremio-worker-{}.ps1", std::process::id()));
         std::fs::write(&path, include_str!("../worker.ps1")).map_err(|e| e.to_string())?;
@@ -378,6 +453,7 @@ impl App {
     }
     fn stop(&mut self, key: &str) {
         self.jobs.remove(key);
+        self.drop_waiting_syncs(key);
         self.states.insert(key.into(), "Parado".into());
         self.logs.push(format!("[{key}] Encerrado."));
     }
@@ -475,7 +551,7 @@ impl App {
                 ui.add_space(8.);
                 for page in Page::ALL {
                     let trailing = match page {
-                        Page::Overview if online > 0 => Some((format!("{online}/5"), GREEN)),
+                        Page::Overview if online > 0 => Some((format!("{online}/{}", SERVICES.len()), GREEN)),
                         Page::Account if self.auth_key.is_some() => Some((String::new(), GREEN)),
                         _ => None,
                     };
@@ -502,7 +578,7 @@ impl App {
                         let c = if online > 0 { GREEN } else { MUTED };
                         let (r, _) = ui.allocate_exact_size(vec2(10., 10.), Sense::hover());
                         ui.painter().circle_filled(r.center(), 4., c);
-                        text(ui, format!("{online} de 5 servidores online"), SMALL, c);
+                        text(ui, format!("{online} de {} servidores online", SERVICES.len()), SMALL, c);
                     });
                     ui.add_space(4.);
                     ui.separator();
@@ -516,7 +592,7 @@ impl App {
         let running = self.jobs.len();
         ui.columns(3, |cols| {
             stat_card(&mut cols[0], "PROJETOS", &format!("{found}/11"), "checkouts encontrados", PURPLE);
-            stat_card(&mut cols[1], "ONLINE", &format!("{online}/5"), "servidores respondendo", GREEN);
+            stat_card(&mut cols[1], "ONLINE", &format!("{online}/{}", SERVICES.len()), "servidores respondendo", GREEN);
             stat_card(&mut cols[2], "EM EXECUÇÃO", &running.to_string(), "processos do painel", BLUE);
         });
         if found < PROJECTS.len() {
@@ -556,7 +632,11 @@ impl App {
             }
         });
         for (k, folder, port, desc) in SERVICES {
-            let present = self.root.join(folder).is_dir();
+            let present = if folder.is_empty() {
+                streaming_ready(&self.root)
+            } else {
+                self.root.join(folder).is_dir()
+            };
             let (s, c) = if present { self.status(k) } else { ("Ausente", AMBER) };
             let (s, c) = (s.to_owned(), c);
             card_accent(ui, if present { c } else { AMBER }, |ui| {
@@ -564,6 +644,8 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if present {
                             self.controls(ui, k, None);
+                        } else if folder.is_empty() {
+                            text(ui, "Baixe em Dependências", SMALL, MUTED);
                         } else {
                             self.clone_control(ui, folder);
                         }
@@ -789,20 +871,22 @@ impl App {
             );
             ui.add_space(12.);
             Grid::new("addons")
-                .num_columns(3)
+                .num_columns(4)
                 .min_col_width(110.)
                 .spacing(vec2(16., 10.))
                 .show(ui, |ui| {
                     text(ui, "ADDON", CAPTION, MUTED);
                     text(ui, "SERVIDOR", CAPTION, MUTED);
                     text(ui, "NA CONTA", CAPTION, MUTED);
+                    ui.label("");
                     ui.end_row();
-                    for (name, port) in stremio_account::ADDONS {
+                    for addon in stremio_account::ADDONS {
+                        let name = addon.name;
                         ui.horizontal(|ui| {
                             text(ui, name, TEXT, INK);
-                            text(ui, port.to_string(), CAPTION, MUTED);
+                            text(ui, addon.port.to_string(), CAPTION, MUTED);
                         });
-                        let (s, c) = self.status(name);
+                        let (s, c) = self.status(addon.service);
                         badge(ui, s, c);
                         let state = self
                             .addon_states
@@ -811,11 +895,35 @@ impl App {
                             .unwrap_or("Não verificado");
                         let c = match state {
                             "Instalado" => GREEN,
-                            "Sincronizando..." => PURPLE,
-                            "Não verificado" => MUTED,
+                            "Sincronizando..." | "Aguardando servidor" | "Removendo..." => PURPLE,
+                            "Não verificado" | "Não instalado" | "Sem chave RD" => MUTED,
                             _ => RED,
                         };
                         badge(ui, state, c);
+                        ui.horizontal(|ui| {
+                            let busy = if self.auth_key.is_none() {
+                                Some("Conecte a conta")
+                            } else if self.sync_pending.contains(name) {
+                                Some("Aguarde")
+                            } else {
+                                None
+                            };
+                            let install_blocked = busy.or_else(|| {
+                                if addon.debrid && self.debrid_key.is_empty() {
+                                    Some("Informe a chave do Real-Debrid em Configurações")
+                                } else if !self.jobs.contains_key(addon.service) {
+                                    Some("Inicie o servidor")
+                                } else {
+                                    None
+                                }
+                            });
+                            if button_ex(ui, "Instalar", Tone::Secondary, 0., install_blocked).clicked() {
+                                self.sync_when_online(name);
+                            }
+                            if button_ex(ui, "Remover", Tone::Secondary, 0., busy).clicked() {
+                                self.remove_addon(name);
+                            }
+                        });
                         ui.end_row();
                     }
                 });
@@ -825,8 +933,8 @@ impl App {
                     if button(ui, "Iniciar e instalar todos", Tone::Primary).clicked() {
                         self.start_all(true);
                     }
-                    let none = (!stremio_account::ADDONS.iter().any(|(name, _)|
-                        self.states.get(*name).map(String::as_str) == Some("Online")
+                    let none = (!stremio_account::ADDONS.iter().any(|addon|
+                        self.states.get(addon.service).map(String::as_str) == Some("Online")
                     )).then_some("Nenhum addon online");
                     if button_ex(ui, "Sincronizar os online", Tone::Secondary, 0., none).clicked() {
                         self.sync_all();
@@ -1077,6 +1185,26 @@ impl App {
             field_label(ui, "DATABASE_URI");
             input(ui, &mut self.db, "Vazio: catálogo público + filtros locais", true);
             field_note(ui, "Sem banco, o painel usa o catálogo público e aplica os filtros do fork no PC.", MUTED);
+            ui.add_space(12.);
+            field_label(ui, "Chave do Real-Debrid");
+            ui.horizontal(|ui| {
+                let w = ui.available_width() - 120.;
+                input_w(ui, &mut self.debrid_key, "Vazio: sem Torrentio Fork RD", true, w);
+                if button_ex(ui, "Salvar", Tone::Secondary, 110., None).clicked() {
+                    self.debrid_key.retain(|c| !c.is_whitespace());
+                    let message = match stremio_account::save_debrid_key(&self.debrid_key) {
+                        Ok(()) if self.debrid_key.is_empty() => "Chave do Real-Debrid apagada".to_owned(),
+                        Ok(()) => "Chave do Real-Debrid salva".to_owned(),
+                        Err(e) => format!("Falha ao salvar a chave do Real-Debrid: {e}"),
+                    };
+                    self.logs.push(format!("[Torrentio Fork RD] {message}"));
+                }
+            });
+            field_note(
+                ui,
+                "Pegue em real-debrid.com/apitoken. Fica no Gerenciador de Credenciais e instala o Torrentio Fork RD, separado do Torrentio Fork, na mesma porta.",
+                MUTED,
+            );
         });
         ui.add_space(14.);
         let found = PROJECTS.iter().filter(|p| self.root.join(p).is_dir()).count();
@@ -1197,9 +1325,16 @@ impl eframe::App for App {
                 }
             }
         }
-        if self.auto_install { for (name, port) in newly_online { self.sync_addon(&name, port); } }
+        for (service, _) in newly_online {
+            for addon in stremio_account::ADDONS.iter().filter(|a| a.service == service) {
+                if self.sync_on_online.remove(addon.name) || (self.auto_install && self.installs_on_its_own(addon)) {
+                    self.sync_addon(addon.name);
+                }
+            }
+        }
         for (k, ok) in finished {
             self.jobs.remove(&k);
+            self.drop_waiting_syncs(&k);
             if let Some(dep) = deps::DEPS.iter().find(|d| {
                 k.strip_prefix("dep:") == Some(d.id) || (d.id == "webos" && k == "clone:stremio-tv-tools")
             }) {
@@ -1276,8 +1411,10 @@ fn main() -> eframe::Result<()> {
 
 #[test]
 fn every_service_is_synced_as_an_addon() {
-    let services: Vec<_> = SERVICES.iter()
-        .map(|&(name, _, port, _)| (name, port))
-        .collect();
-    assert_eq!(services, stremio_account::ADDONS);
+    for &(name, _, port, _) in SERVICES.iter().filter(|service| service.0 != STREAMING) {
+        assert!(stremio_account::ADDONS.iter().any(|a| a.service == name && a.port == port && !a.debrid), "{name}");
+    }
+    for addon in stremio_account::ADDONS {
+        assert!(SERVICES.iter().any(|s| s.0 == addon.service && s.2 == addon.port), "{}", addon.name);
+    }
 }

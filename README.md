@@ -31,3 +31,16 @@ Use Clone in the server list or in Settings › Detected projects. Without Git i
 ## Torrentio on other devices
 
 To use the Torrentio fork on another device on the same network, open `http://PC_IP:7000/sort=qualitysmallest/configure` and install it in the Stremio account that device uses. The panel has to stay open on the PC. Without a database of its own (`DATABASE_URI` in Settings), it uses the public catalog as its source and applies the fork's filters and sorting locally.
+
+Two addons come from the same server on port 7000: **Torrentio Fork** and **Torrentio Fork RD**. To get the RD one, save your Real-Debrid key (real-debrid.com/apitoken) in Settings › Torrentio; it is kept in the Windows Credential Manager. Each one has its own Install and Remove buttons in Stremio account.
+
+## Playing torrents on the TV
+
+A torrent needs a streaming server, which downloads the pieces and hands the video to the player. The TV app lets you choose, in Settings › Streaming server:
+
+- **TV server:** ships inside the LG app and runs on the TV itself. No PC needed, but it is slower and has no ffmpeg: no scene strip, no X-Ray and no converting formats the TV can't play.
+- **PC server:** the panel's **Streaming** (port 11470). It has all of that and is faster; the PC must stay on.
+
+For the PC server, download **Servidor de streaming** under Dependências: Stremio's official `server.js` (4.23.0, from dl.strem.io) with FFmpeg 9.1, both checked by SHA-256. It runs on the PC's Node; the Stremio desktop is not needed. When stremio-mobile is cloned, the panel applies the phone server's tuning: speed limits give way when the player runs short of video, and a late block the player waits on is asked again from another peer. Subgen uses the same FFmpeg.
+
+The PC's address comes filled in on the TV app when the panel installs it. If the Stremio desktop is open, it already holds port 11470 and serves the TV just the same.

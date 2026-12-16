@@ -1,6 +1,9 @@
 param([string]$Root,[string]$Action,[string]$Platform,[string]$IP,[string]$Profile)
 if ([Console]::ReadLine() -ne 'go') { exit 1 }
 $ErrorActionPreference = 'Stop'
+# The panel reads the pipes as UTF-8; redirected pwsh output otherwise uses the
+# OEM code page (CP850), turning "catálogo" into "cat�logo".
+[Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new($false)
 $env:PYTHONIOENCODING = 'utf-8'
 # rustup otherwise picks the toolchain from each dependency's folder; some pin
 # Rust 1.57, which cannot build the Torrentio fork ("Unrecognized option: check-cfg").
@@ -26,11 +29,54 @@ if ($Action.StartsWith('dep:')) {
             & .venv/Scripts/python.exe -m pip install -r requirements.txt; Check
         }
         'livetv' { Go stremio-livetv; NpmInstall }
-        'tv-app' { Go stremio-tv; Frontend }
+        'tv-app' {
+            Go stremio-tv; Frontend
+            # The TV's own streaming server is Rust cross-compiled for ARM
+            # (scripts/build-tv-server.js): the musl target, cargo-zigbuild and zig.
+            # Without them the LG app still installs, with the PC's server only.
+            if (Get-Command rustup -ErrorAction SilentlyContinue) {
+                rustup target add armv7-unknown-linux-musleabihf; Check
+                if (!(Get-Command cargo-zigbuild -ErrorAction SilentlyContinue)) { cargo install --locked cargo-zigbuild; Check }
+                if (!(Get-Command zig -ErrorAction SilentlyContinue)) {
+                    & python -c "import ziglang" 2>$null
+                    if ($LASTEXITCODE -ne 0) { python -m pip install --user ziglang; Check }
+                }
+            } else { Write-Output 'Rust (rustup) não encontrado: o app da LG vai sem o servidor da TV.' }
+        }
         'webos' {
             # Without the tools package, create it exactly like "Preparar" does.
             if (Test-Path -LiteralPath (Join-Path $Root stremio-tv-tools)) { Go stremio-tv-tools; NpmInstall }
             else { $Action = 'clone:stremio-tv-tools' }
+        }
+        'streaming' {
+            # Stremio's streaming server, without the Stremio desktop app: the
+            # official server.js and an FFmpeg build, both pinned by SHA-256.
+            # server.js goes last: its presence marks a complete install.
+            $dir = Join-Path $Root 'stremio-streaming-server'
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $ProgressPreference = 'SilentlyContinue'
+            function Fetch($url, $sha256, $out) {
+                $part = "$out.part"
+                Write-Output "Downloading $url"
+                Invoke-WebRequest -Uri $url -OutFile $part
+                $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $part).Hash
+                if ($got -ne $sha256) { Remove-Item -LiteralPath $part; throw "SHA-256 mismatch for ${url}: $got" }
+                Move-Item -Force -LiteralPath $part -Destination $out
+            }
+            if (!(Test-Path -LiteralPath "$dir\ffmpeg.exe") -or !(Test-Path -LiteralPath "$dir\ffprobe.exe")) {
+                $zip = Join-Path $dir 'ffmpeg.zip'
+                $unpack = Join-Path $dir 'ffmpeg-unpack'
+                Fetch 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip' 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd' $zip
+                if (Test-Path -LiteralPath $unpack) { Remove-Item -Recurse -Force -LiteralPath $unpack }
+                Expand-Archive -LiteralPath $zip -DestinationPath $unpack
+                foreach ($name in 'ffmpeg.exe', 'ffprobe.exe') {
+                    $found = Get-ChildItem -LiteralPath $unpack -Recurse -Filter $name | Select-Object -First 1
+                    if (!$found) { throw "$name missing from the FFmpeg archive" }
+                    Move-Item -Force -LiteralPath $found.FullName -Destination (Join-Path $dir $name)
+                }
+                Remove-Item -Recurse -Force -LiteralPath $unpack, $zip
+            }
+            Fetch 'https://dl.strem.io/server/v4.23.0/desktop/server.js' '0a69dfdac6e08845bac3c33fe89c25f14c8c299d8f2bb2744576495a60dc43e8' (Join-Path $dir 'server.js')
         }
         'tizen' {
             $sdk = if ($env:TIZEN_STUDIO) { $env:TIZEN_STUDIO } else { 'C:\tizen-studio' }
@@ -121,8 +167,21 @@ if ($Action.StartsWith('clone:')) {
 switch ($Action) {
  'Dublantio' { Go Dublantio; $env:PORT='7001'; if (!(Test-Path node_modules/express)) { npm ci; Check }; node server.js; Check }
  'Torrentio' { Go torrentio-scraper/addon; if (!$env:DATABASE_URI) { $env:TORRENTIO_SOURCE_URL='https://torrentio.strem.fun'; Write-Output 'Torrentio Fork: catálogo público, filtros e ordenação locais.' } else { Remove-Item Env:TORRENTIO_SOURCE_URL -ErrorAction SilentlyContinue }; $env:HOST='0.0.0.0'; $env:PORT='7000'; $env:STATIC_DIR='static'; cargo run --release -p torrentio-addon; Check }
- 'Subgen' { Go stremio-subgen; $env:SUBGEN_PORT='7861'; $ff = Join-Path $Root 'stremio-shell-ng\bin\ffmpeg.exe'; if (!$env:SUBGEN_FFMPEG -and !(Get-Command ffmpeg -ErrorAction SilentlyContinue) -and (Test-Path $ff)) { $env:SUBGEN_FFMPEG = $ff }; if (!(Test-Path .venv/Scripts/python.exe)) { python -m venv .venv; Check; & .venv/Scripts/python.exe -m pip install -r requirements.txt; Check }; & .venv/Scripts/python.exe -m subgen; Check }
+ 'Subgen' { Go stremio-subgen; $env:SUBGEN_PORT='7861'; $ff = Join-Path $Root 'stremio-streaming-server\ffmpeg.exe'; if (!$env:SUBGEN_FFMPEG -and !(Get-Command ffmpeg -ErrorAction SilentlyContinue) -and (Test-Path $ff)) { $env:SUBGEN_FFMPEG = $ff }; if (!(Test-Path .venv/Scripts/python.exe)) { python -m venv .venv; Check; & .venv/Scripts/python.exe -m pip install -r requirements.txt; Check }; & .venv/Scripts/python.exe -m subgen; Check }
  'Live TV' { Go stremio-livetv; $env:PORT='7862'; node src/server.js; Check }
+ 'Streaming' {
+  $dir = Join-Path $Root 'stremio-streaming-server'
+  if (!(Test-Path -LiteralPath "$dir\server.js")) { throw 'Servidor de streaming não instalado: baixe-o em Dependências.' }
+  # server.js makes the frame strip and converts formats with these.
+  $env:FFMPEG_BIN = Join-Path $dir 'ffmpeg.exe'; $env:FFPROBE_BIN = Join-Path $dir 'ffprobe.exe'
+  Set-Location -LiteralPath $dir
+  Write-Output "Servidor de streaming: http://<ip-do-pc>:11470 (o app da TV instalado pelo painel já vem com este endereço)"
+  # The phone app's tuning (stremio-mobile), when that project is here:
+  # speed limits yield to playback, late blocks the player waits on are raced.
+  $tuning = Join-Path $Root 'stremio-mobile\android\app\src\streaming-server\server-tuning.js'
+  if (Test-Path -LiteralPath $tuning) { $env:STREMIO_SERVER_JS = Join-Path $dir 'server.js'; node $tuning } else { node server.js }
+  Check
+ }
  'TV 2008-2016' {
     Go tv-2008-2016
     # The Stremio addon lives on the stremio-addon branch; main is the standalone web TV.
@@ -152,6 +211,12 @@ switch ($Action) {
     }
 
     Go stremio-tv
+    # The app comes with this PC's streaming server address filled in (the
+    # address on the route to the TV); its Settings can still change it.
+    try {
+        $pcIp = @(Find-NetRoute -RemoteIPAddress $IP -ErrorAction Stop | Where-Object { $_.IPAddress } | Select-Object -First 1).IPAddress
+        if ($pcIp) { $env:PC_SERVER_URL = "http://${pcIp}:11470/"; Write-Output "Servidor do PC para a TV: $env:PC_SERVER_URL" }
+    } catch { Write-Output 'Endereço do PC não encontrado; informe-o na TV em Configurações.' }
     Frontend
 
     if (!(Test-Path core-legacy/stremio_core_web_bg.wasm)) {
