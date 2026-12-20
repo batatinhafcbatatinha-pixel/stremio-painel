@@ -29,7 +29,7 @@ const SERVICES: [(&str, &str, u16, &str); 6] = [
         "Torrentio",
         "torrentio-scraper",
         7000,
-        "Fork local · catálogo e streams",
+        "Busca de fontes para filmes e séries",
     ),
     ("Subgen", "stremio-subgen", 7861, "Geração de legendas"),
     ("Live TV", "stremio-livetv", 7862, "Canais ao vivo"),
@@ -39,7 +39,7 @@ const SERVICES: [(&str, &str, u16, &str); 6] = [
         8008,
         "Programação nostálgica",
     ),
-    (STREAMING, "", 11470, "Toca os torrents na TV pelo PC: faixa de quadros e conversão de formatos"),
+    (STREAMING, "", 11470, "Reprodução e conversão de vídeo no PC"),
 ];
 const STREAMING: &str = "Streaming";
 
@@ -246,9 +246,18 @@ impl App {
             self.addon_states.insert(name.into(), "Aguardando servidor".into());
         }
     }
+    fn available(&self, folder: &str) -> bool {
+        if folder.is_empty() {
+            streaming_ready(&self.root)
+        } else {
+            self.root.join(folder).is_dir()
+        }
+    }
     fn start_all(&mut self, install: bool) {
-        for (name, _, _, _) in SERVICES {
-            self.start(name);
+        for (name, folder, _, _) in SERVICES {
+            if self.available(folder) {
+                self.start(name);
+            }
         }
         if !install { return; }
         for addon in stremio_account::ADDONS {
@@ -522,16 +531,15 @@ impl App {
         (s, c)
     }
     fn sidebar(&mut self, ctx: &Context) {
-        let online = self.online_count();
         SidePanel::left("nav")
-            .exact_width(240.)
+            .exact_width(210.)
             .resizable(false)
-            .frame(Frame::new().fill(SIDEBAR).inner_margin(18))
+            .frame(Frame::new().fill(SIDEBAR).inner_margin(14))
             .show(ctx, |ui| {
                 ui.add_space(14.);
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(42., 42.), Sense::hover());
-                    ui.painter().rect_filled(r, 12, BRAND);
+                    ui.painter().rect_filled(r, 8, BRAND);
                     ui.painter().add(Shape::convex_polygon(
                         vec![
                             r.center() + vec2(-7., -10.),
@@ -543,134 +551,113 @@ impl App {
                     ));
                     ui.vertical(|ui| {
                         text(ui, "Stremio", 21., INK);
-                        text(ui, "CONTROL CENTER", 11., MUTED);
+                        text(ui, "Painel local", SMALL, MUTED);
                     });
                 });
-                ui.add_space(32.);
-                text(ui, "  MENU", CAPTION, MUTED);
-                ui.add_space(8.);
+                ui.add_space(24.);
                 for page in Page::ALL {
-                    let trailing = match page {
-                        Page::Overview if online > 0 => Some((format!("{online}/{}", SERVICES.len()), GREEN)),
-                        Page::Account if self.auth_key.is_some() => Some((String::new(), GREEN)),
-                        _ => None,
-                    };
-                    if nav_item(ui, page.icon(), page.title(), self.page == page, trailing) {
+                    let connected = page == Page::Account && self.auth_key.is_some();
+                    if nav_item(ui, page.icon(), page.title(), self.page == page, connected) {
                         self.page = page;
                     }
-                    ui.add_space(4.);
                 }
                 ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
                     text(ui, concat!("v", env!("CARGO_PKG_VERSION"), " · Windows"), CAPTION, MUTED);
-                    ui.add_space(2.);
                     let running = self.jobs.len();
-                    text(
-                        ui,
-                        match running {
-                            0 => "Nenhum processo em execução".to_owned(),
-                            1 => "1 processo em execução".to_owned(),
-                            n => format!("{n} processos em execução"),
-                        },
-                        CAPTION,
-                        MUTED,
-                    );
-                    ui.horizontal(|ui| {
-                        let c = if online > 0 { GREEN } else { MUTED };
-                        let (r, _) = ui.allocate_exact_size(vec2(10., 10.), Sense::hover());
-                        ui.painter().circle_filled(r.center(), 4., c);
-                        text(ui, format!("{online} de {} servidores online", SERVICES.len()), SMALL, c);
-                    });
-                    ui.add_space(4.);
+                    let online = self.online_count();
+                    let summary = match running {
+                        0 => "Nenhum processo ativo".to_owned(),
+                        1 => "1 processo ativo".to_owned(),
+                        n => format!("{n} processos ativos"),
+                    };
+                    text(ui, summary, SMALL, MUTED);
+                    if self.page != Page::Overview {
+                        text(ui, format!("{online} de {} online", SERVICES.len()), TEXT, INK);
+                    }
                     ui.separator();
                 });
             });
     }
     fn overview_page(&mut self, ui: &mut Ui) {
-        page_header(ui, "Visão geral", "Gerencie seu ecossistema Stremio em um só lugar.");
-        let found = PROJECTS.iter().filter(|p| self.root.join(p).is_dir()).count();
-        let online = self.online_count();
-        let running = self.jobs.len();
-        ui.columns(3, |cols| {
-            stat_card(&mut cols[0], "PROJETOS", &format!("{found}/11"), "checkouts encontrados", PURPLE);
-            stat_card(&mut cols[1], "ONLINE", &format!("{online}/{}", SERVICES.len()), "servidores respondendo", GREEN);
-            stat_card(&mut cols[2], "EM EXECUÇÃO", &running.to_string(), "processos do painel", BLUE);
+        let any_running = SERVICES.iter().any(|s| self.is_running(s.0));
+        let can_start = SERVICES.iter().any(|s| !self.is_running(s.0) && self.available(s.1));
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                text(ui, "Servidores", TITLE, INK);
+                text(ui, format!("{} de {} online", self.online_count(), SERVICES.len()), TEXT, BODY);
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let reason = (!can_start).then_some("Nenhum servidor disponível para iniciar");
+                if button_ex(ui, "Iniciar todos", Tone::Primary, 0., reason).clicked() {
+                    self.start_all(false);
+                }
+                let reason = (!any_running).then_some("Nenhum servidor em execução");
+                if button_ex(ui, "Parar todos", Tone::Danger, 0., reason).clicked() {
+                    self.stop_all();
+                }
+            });
         });
-        if found < PROJECTS.len() {
-            ui.add_space(14.);
-            card_accent(ui, AMBER, |ui| {
-                text(ui, "Seu workspace está incompleto", 16., INK);
-                text(
-                    ui,
-                    format!(
-                        "{} de 11 checkouts não estão em {}. Escolha outra pasta ou clone os que faltam.",
-                        PROJECTS.len() - found,
-                        self.root.display()
-                    ),
-                    SMALL,
-                    MUTED,
-                );
-                ui.add_space(10.);
-                if button(ui, "Abrir configurações", Tone::Secondary).clicked() {
-                    self.page = Page::Settings;
+        ui.add_space(14.);
+        service_row(ui, true, |ui, col| {
+            text(ui, ["Serviço", "Porta", "Estado", "Ação"][col], SMALL, MUTED);
+        });
+        for (key, folder, port, desc) in SERVICES {
+            let present = self.available(folder);
+            let cloning = !present && !folder.is_empty() && self.is_running(&format!("clone:{folder}"));
+            let (status, color) = if self.is_running(key) || present {
+                self.status(key)
+            } else if cloning {
+                ("Baixando…", PURPLE)
+            } else {
+                ("Ausente", MUTED)
+            };
+            let status = status.to_owned();
+            service_row(ui, false, |ui, col| match col {
+                0 => {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.;
+                        text(ui, key, 16., INK);
+                        text_truncated(ui, desc, SMALL, MUTED);
+                    });
+                }
+                1 => { ui.label(RichText::new(port.to_string()).monospace().size(TEXT).color(BODY)); }
+                2 => {
+                    if status == "Falhou" {
+                        if ui.link(RichText::new("Ver falha").color(RED)).clicked() {
+                            self.log_filter = key.to_owned();
+                            self.page = Page::Activity;
+                        }
+                    } else {
+                        badge(ui, &status, color);
+                    }
+                }
+                _ => {
+                    if self.is_running(key) {
+                        self.controls(ui, key, None);
+                    } else if present {
+                        if button_ex(ui, "Iniciar", Tone::Secondary, 96., None).clicked() {
+                            self.start(key);
+                        }
+                    } else if folder.is_empty() {
+                        if button_ex(ui, "Preparar", Tone::Secondary, 96., None).clicked() {
+                            self.page = Page::Deps;
+                        }
+                    } else if cloning {
+                        ui.spinner();
+                    } else {
+                        self.clone_control(ui, folder);
+                    }
                 }
             });
         }
-        ui.add_space(26.);
-        let any_running = SERVICES.iter().any(|s| self.is_running(s.0));
-        let all_running = SERVICES
-            .iter()
-            .filter(|s| self.root.join(s.1).is_dir())
-            .all(|s| self.is_running(s.0));
-        section(ui, "Servidores", "Inicie e pare os addons de forma independente.", |ui| {
-            let stop_reason = (!any_running).then_some("Nenhum servidor em execução");
-            if button_ex(ui, "Parar todos", Tone::Danger, 0., stop_reason).clicked() {
-                self.stop_all();
-            }
-            let start_reason = all_running.then_some("Todos os servidores já estão em execução");
-            if button_ex(ui, "Iniciar todos", Tone::Primary, 0., start_reason).clicked() {
-                self.start_all(false);
+        ui.add_space(10.);
+        let found = PROJECTS.iter().filter(|p| self.root.join(p).is_dir()).count();
+        ui.horizontal(|ui| {
+            text(ui, format!("{found} de {} projetos", PROJECTS.len()), SMALL, MUTED);
+            if ui.link("Gerenciar projetos").on_hover_text(self.root.display().to_string()).clicked() {
+                self.page = Page::Settings;
             }
         });
-        for (k, folder, port, desc) in SERVICES {
-            let present = if folder.is_empty() {
-                streaming_ready(&self.root)
-            } else {
-                self.root.join(folder).is_dir()
-            };
-            let (s, c) = if present { self.status(k) } else { ("Ausente", AMBER) };
-            let (s, c) = (s.to_owned(), c);
-            card_accent(ui, if present { c } else { AMBER }, |ui| {
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if present {
-                            self.controls(ui, k, None);
-                        } else if folder.is_empty() {
-                            text(ui, "Baixe em Dependências", SMALL, MUTED);
-                        } else {
-                            self.clone_control(ui, folder);
-                        }
-                        badge(ui, &s, c);
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            Frame::new()
-                                .fill(Color32::from_rgb(48, 40, 77))
-                                .corner_radius(10)
-                                .inner_margin(Margin::symmetric(12, 8))
-                                .show(ui, |ui| {
-                                    text(ui, &k[..1], 18., PURPLE);
-                                });
-                            ui.vertical(|ui| {
-                                ui.horizontal(|ui| {
-                                    text(ui, k, 16., INK);
-                                    text(ui, format!("· porta {port}"), SMALL, MUTED);
-                                });
-                                text_truncated(ui, desc, SMALL, MUTED);
-                            });
-                        });
-                    });
-                });
-            });
-            ui.add_space(8.);
-        }
     }
     /// Motivo para não instalar ainda, ou `None` quando o formulário está pronto.
     fn tv_blocker(&self) -> Option<&'static str> {
@@ -685,7 +672,7 @@ impl App {
         }
     }
     fn tv_page(&mut self, ui: &mut Ui) {
-        page_header(ui, "Instalar na TV", "Envie o seu fork para a televisão pela rede local.");
+        page_header(ui, "Instalar na TV", "A TV e o PC precisam estar na mesma rede.");
         let busy = self.is_running("tv");
         card(ui, |ui| {
             text(ui, "1 · Plataforma", H2, INK);
@@ -766,7 +753,7 @@ impl App {
         });
     }
     fn packages_page(&mut self, ui: &mut Ui) {
-        page_header(ui, "Gerar pacotes", "Compile o seu fork para outras plataformas.");
+        page_header(ui, "Gerar pacotes", "Gere um APK para Android ou um ZIP para Windows.");
         for (k, title, desc, folder, out) in [
             ("apk", "Android", "APK release por arquitetura", "stremio-mobile", "stremio-mobile/android/app/build/outputs/apk/release"),
             ("zip", "Windows", "ZIP portátil, app nativo", "stremio-native", "stremio-native/dist"),
@@ -999,7 +986,7 @@ impl App {
         }
     }
     fn deps_page(&mut self, ui: &mut Ui) {
-        page_header(ui, "Dependências", "Baixe, remova e veja quanto cada servidor ocupa em disco.");
+        page_header(ui, "Dependências", "Pare o serviço antes de alterar suas dependências.");
         for dep in &deps::DEPS {
             if !self.dep_sizes.contains_key(dep.id) {
                 self.measure(dep.id);
@@ -1008,19 +995,10 @@ impl App {
         let installed = deps::DEPS.iter().filter(|d| deps::installed(&self.root, d)).count();
         let total: u64 = self.dep_sizes.values().flatten().sum();
         let pending = !self.dep_sizing.is_empty();
-        ui.columns(2, |cols| {
-            stat_card(&mut cols[0], "INSTALADAS", &format!("{installed}/{}", deps::DEPS.len()), "dependências prontas", GREEN);
-            stat_card(
-                &mut cols[1],
-                "EM DISCO",
-                &deps::human(total),
-                if pending { "calculando…" } else { "somando todas as dependências" },
-                BLUE,
-            );
-        });
-        ui.add_space(26.);
+        let disk = if pending { "calculando espaço…".to_owned() } else { format!("{} em disco", deps::human(total)) };
+        let summary = format!("{installed} de {} instaladas  ·  {disk}", deps::DEPS.len());
         let mut refresh = false;
-        section(ui, "Servidores e ferramentas", "Remover libera espaço; baixe de novo quando precisar.", |ui| {
+        section(ui, "Servidores e ferramentas", &summary, |ui| {
             let wait = pending.then_some("Cálculo em andamento");
             refresh = button_ex(ui, "Atualizar tamanhos", Tone::Secondary, 0., wait).clicked();
         });
@@ -1073,7 +1051,7 @@ impl App {
         };
         let path = deps::dir(&self.root, dep);
         let in_use = self.dep_in_use(dep);
-        card_accent(ui, color, |ui| {
+        card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if self.dep_confirm == Some(dep.id) {
@@ -1148,7 +1126,7 @@ impl App {
         });
     }
     fn settings_page(&mut self, ui: &mut Ui) {
-        page_header(ui, "Configurações", "Mantenha os checkouts e serviços organizados.");
+        page_header(ui, "Configurações", "Escolha a pasta dos projetos e configure os serviços locais.");
         card(ui, |ui| {
             text(ui, "Workspace", H2, INK);
             text(ui, "Pasta que contém os 11 checkouts. Também aceita a variável STREMIO_ROOT.", SMALL, MUTED);
@@ -1231,7 +1209,7 @@ impl App {
         });
     }
     fn activity_page(&mut self, ui: &mut Ui) {
-        page_header(ui, "Atividade", "Acompanhe os logs de todos os serviços e operações.");
+        page_header(ui, "Atividade", "Filtre os registros por serviço ou mensagem.");
         let filter = self.log_filter.to_lowercase();
         let shown: Vec<String> = self
             .logs
@@ -1345,7 +1323,7 @@ impl eframe::App for App {
         }
         self.sidebar(ctx);
         CentralPanel::default()
-            .frame(Frame::new().fill(BG).inner_margin(32))
+            .frame(Frame::new().fill(BG).inner_margin(24))
             .show(ctx, |ui| {
                 if self.page == Page::Activity {
                     // A própria lista de logs rola; o cabeçalho fica fixo.
@@ -1373,7 +1351,7 @@ impl eframe::App for App {
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_inner_size([1100., 780.])
+            .with_inner_size([1100., 660.])
             .with_min_inner_size([880., 650.]),
         ..Default::default()
     };

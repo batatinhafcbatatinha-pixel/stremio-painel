@@ -3,26 +3,25 @@
 use eframe::egui::*;
 
 // Paleta
-pub const BG: Color32 = Color32::from_rgb(15, 17, 24);
-pub const SIDEBAR: Color32 = Color32::from_rgb(20, 23, 32);
-pub const CARD: Color32 = Color32::from_rgb(24, 27, 37);
-pub const RAISED: Color32 = Color32::from_rgb(42, 46, 62);
-pub const LINE: Color32 = Color32::from_rgb(45, 49, 64);
+pub const BG: Color32 = Color32::from_rgb(17, 19, 23);
+pub const SIDEBAR: Color32 = Color32::from_rgb(24, 26, 31);
+pub const CARD: Color32 = Color32::from_rgb(27, 30, 36);
+pub const RAISED: Color32 = Color32::from_rgb(43, 47, 56);
+pub const LINE: Color32 = Color32::from_rgb(53, 58, 68);
 pub const FIELD: Color32 = Color32::from_rgb(13, 15, 22);
 pub const INK: Color32 = Color32::from_rgb(241, 243, 250);
 pub const BODY: Color32 = Color32::from_rgb(208, 212, 226);
 pub const MUTED: Color32 = Color32::from_rgb(166, 173, 190);
 pub const PLACEHOLDER: Color32 = Color32::from_rgb(124, 131, 150);
-pub const PURPLE: Color32 = Color32::from_rgb(155, 130, 255);
-pub const BRAND: Color32 = Color32::from_rgb(112, 88, 230);
-pub const GREEN: Color32 = Color32::from_rgb(76, 221, 166);
+pub const PURPLE: Color32 = Color32::from_rgb(182, 166, 255);
+pub const BRAND: Color32 = Color32::from_rgb(99, 76, 200);
+pub const GREEN: Color32 = Color32::from_rgb(108, 217, 171);
 pub const RED: Color32 = Color32::from_rgb(255, 128, 142);
-pub const DANGER: Color32 = Color32::from_rgb(128, 48, 74);
 pub const AMBER: Color32 = Color32::from_rgb(245, 190, 92);
 pub const BLUE: Color32 = Color32::from_rgb(128, 186, 255);
 
 // Escala tipográfica
-pub const TITLE: f32 = 28.;
+pub const TITLE: f32 = 26.;
 pub const H2: f32 = 18.;
 pub const TEXT: f32 = 14.;
 pub const SMALL: f32 = 13.;
@@ -47,7 +46,7 @@ pub fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
     text(ui, title, TITLE, INK);
     ui.add_space(2.);
     text(ui, subtitle, TEXT, MUTED);
-    ui.add_space(22.);
+    ui.add_space(14.);
 }
 
 /// Título de seção com ações alinhadas à direita.
@@ -66,7 +65,7 @@ pub fn card(ui: &mut Ui, f: impl FnOnce(&mut Ui)) -> Rect {
     let w = ui.available_width();
     Frame::new()
         .fill(CARD)
-        .corner_radius(14)
+        .corner_radius(8)
         .inner_margin(20)
         .stroke(Stroke::new(1_f32, LINE))
         .show(ui, |ui| {
@@ -77,14 +76,25 @@ pub fn card(ui: &mut Ui, f: impl FnOnce(&mut Ui)) -> Rect {
         .rect
 }
 
-/// Cartão com uma faixa colorida à esquerda indicando o estado.
-pub fn card_accent(ui: &mut Ui, accent: Color32, f: impl FnOnce(&mut Ui)) {
-    let r = card(ui, f);
-    ui.painter().rect_filled(
-        Rect::from_min_max(pos2(r.left() + 1., r.top() + 16.), pos2(r.left() + 4., r.bottom() - 16.)),
-        2,
-        accent,
-    );
+/// Colunas fixas para controles e porta. O nome recebe a largura restante.
+pub fn service_row(ui: &mut Ui, header: bool, mut cell: impl FnMut(&mut Ui, usize)) {
+    let width = ui.available_width();
+    let height = if header { 32. } else { 60. };
+    let (row, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    if header {
+        ui.painter().rect_filled(row, 4, CARD);
+    } else {
+        ui.painter().hline(row.x_range(), row.bottom(), Stroke::new(1., LINE));
+    }
+    let mut x = row.left() + 12.;
+    for (col, w) in [width - 326., 70., 106., 96.].into_iter().enumerate() {
+        let rect = Rect::from_min_size(pos2(x, row.top()), vec2(w, height));
+        ui.scope_builder(
+            UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)),
+            |ui| cell(ui, col),
+        );
+        x += w + 10.;
+    }
 }
 
 /// Título de cartão com um selo opcional à direita.
@@ -97,22 +107,13 @@ pub fn card_title(ui: &mut Ui, title: &str, badge_: Option<(&str, Color32)>) {
     });
 }
 
-pub fn stat_card(ui: &mut Ui, label: &str, value: &str, caption: &str, color: Color32) {
-    card(ui, |ui| {
-        text(ui, label, CAPTION, MUTED);
-        ui.add_space(4.);
-        text(ui, value, 30., color);
-        text_truncated(ui, caption, CAPTION, MUTED);
-    });
-}
-
 /// Caixa de aviso colorida, ocupando a largura disponível.
 pub fn callout(ui: &mut Ui, title: &str, body: &str, color: Color32) {
     let w = ui.available_width();
     Frame::new()
         .fill(mix(CARD, color, 0.10))
         .stroke(Stroke::new(1_f32, mix(CARD, color, 0.35)))
-        .corner_radius(10)
+        .corner_radius(6)
         .inner_margin(Margin::symmetric(14, 12))
         .show(ui, |ui| {
             ui.set_width((w - 30.).max(100.));
@@ -142,7 +143,11 @@ pub fn button_ex(
     disabled: Option<&str>,
 ) -> Response {
     let enabled = disabled.is_none();
-    let color = if enabled { INK } else { PLACEHOLDER };
+    let color = match (enabled, tone) {
+        (false, _) => PLACEHOLDER,
+        (true, Tone::Danger) => RED,
+        _ => INK,
+    };
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), FontId::proportional(TEXT), color);
@@ -154,10 +159,10 @@ pub fn button_ex(
         let base = match tone {
             Tone::Primary => BRAND,
             Tone::Secondary => RAISED,
-            Tone::Danger => DANGER,
+            Tone::Danger => mix(CARD, RED, 0.08),
         };
         let fill = if !enabled {
-            mix(base, CARD, 0.6)
+            CARD
         } else if response.is_pointer_button_down_on() {
             mix(base, Color32::BLACK, 0.15)
         } else if response.hovered() {
@@ -166,9 +171,9 @@ pub fn button_ex(
             base
         };
         let painter = ui.painter();
-        painter.rect_filled(rect, 9, fill);
+        painter.rect_filled(rect, 5, fill);
         if response.has_focus() {
-            painter.rect_stroke(rect, 9, Stroke::new(2_f32, PURPLE), StrokeKind::Outside);
+            painter.rect_stroke(rect, 5, Stroke::new(2_f32, PURPLE), StrokeKind::Outside);
         }
         painter.galley(rect.center() - galley.size() / 2., galley, color);
     }
@@ -188,7 +193,7 @@ pub fn option_tile(ui: &mut Ui, title: &str, subtitle: &str, selected: bool) -> 
     });
     let hovered = response.hovered();
     let fill = if selected {
-        Color32::from_rgb(40, 34, 72)
+        Color32::from_rgb(44, 41, 60)
     } else if hovered {
         Color32::from_rgb(22, 25, 36)
     } else {
@@ -202,8 +207,8 @@ pub fn option_tile(ui: &mut Ui, title: &str, subtitle: &str, selected: bool) -> 
         LINE
     };
     let p = ui.painter();
-    p.rect_filled(rect, 12, fill);
-    p.rect_stroke(rect, 12, Stroke::new(1.5_f32, stroke), StrokeKind::Inside);
+    p.rect_filled(rect, 6, fill);
+    p.rect_stroke(rect, 6, Stroke::new(1.5_f32, stroke), StrokeKind::Inside);
     let dot = pos2(rect.left() + 26., rect.center().y);
     p.circle_stroke(dot, 8., Stroke::new(1.5_f32, if selected { PURPLE } else { MUTED }));
     if selected {
@@ -216,32 +221,12 @@ pub fn option_tile(ui: &mut Ui, title: &str, subtitle: &str, selected: bool) -> 
 }
 
 pub fn badge(ui: &mut Ui, s: &str, c: Color32) {
-    Frame::new()
-        .fill(mix(CARD, c, 0.14))
-        .corner_radius(20)
-        .inner_margin(Margin::symmetric(10, 5))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 6.;
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(7., 7.), Sense::hover());
-                ui.painter().circle_filled(r.center(), 3.5, c);
-                text(ui, s, CAPTION, c);
-            });
-        });
-}
-
-/// Contador pequeno, desenhado na borda direita de `r`. Texto vazio vira um ponto.
-fn pill(ui: &Ui, r: Rect, s: &str, c: Color32) {
-    let p = ui.painter();
-    if s.is_empty() {
-        p.circle_filled(pos2(r.right() - 8., r.center().y), 4., c);
-        return;
-    }
-    let galley = p.layout_no_wrap(s.to_owned(), FontId::proportional(CAPTION), c);
-    let size = galley.size() + vec2(16., 6.);
-    let rect = Rect::from_center_size(pos2(r.right() - size.x / 2., r.center().y), size);
-    p.rect_filled(rect, 10, mix(SIDEBAR, c, 0.18));
-    p.galley(rect.center() - galley.size() / 2., galley, c);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 7.;
+        let (r, _) = ui.allocate_exact_size(vec2(8., 8.), Sense::hover());
+        ui.painter().circle_filled(r.center(), 3.5, c);
+        text(ui, s, SMALL, c);
+    });
 }
 
 pub fn field_label(ui: &mut Ui, s: &str) {
@@ -348,24 +333,24 @@ pub fn nav_item(
     kind: Icon,
     title: &str,
     selected: bool,
-    trailing: Option<(String, Color32)>,
+    connected: bool,
 ) -> bool {
     let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), Sense::click());
     response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, title));
     let bg = if selected {
-        Color32::from_rgb(54, 44, 96)
+        Color32::from_rgb(50, 47, 68)
     } else if response.hovered() {
         Color32::from_rgb(33, 37, 50)
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(r, 9, bg);
+    ui.painter().rect_filled(r, 5, bg);
     if selected {
         ui.painter()
             .rect_filled(Rect::from_min_size(r.min + vec2(0., 9.), vec2(3., 26.)), 2, PURPLE);
     }
     if response.has_focus() {
-        ui.painter().rect_stroke(r, 9, Stroke::new(1.5_f32, PURPLE), StrokeKind::Inside);
+        ui.painter().rect_stroke(r, 5, Stroke::new(1.5_f32, PURPLE), StrokeKind::Inside);
     }
     ui.scope_builder(
         UiBuilder::new()
@@ -377,10 +362,9 @@ pub fn nav_item(
             text(ui, title, 15., if selected { INK } else { MUTED });
         },
     );
-    if let Some((s, c)) = trailing {
-        pill(ui, r.shrink2(vec2(10., 0.)), &s, c);
+    if connected {
+        ui.painter().circle_filled(pos2(r.right() - 10., r.center().y), 3.5, GREEN);
     }
-    // A área externa mantém texto, ícone e contador clicáveis.
     response.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
