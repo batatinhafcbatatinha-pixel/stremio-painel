@@ -76,7 +76,7 @@ if ($Action.StartsWith('dep:')) {
                 }
                 Remove-Item -Recurse -Force -LiteralPath $unpack, $zip
             }
-            Fetch 'https://dl.strem.io/server/v4.23.0/desktop/server.js' '0a69dfdac6e08845bac3c33fe89c25f14c8c299d8f2bb2744576495a60dc43e8' (Join-Path $dir 'server.js')
+            Fetch 'https://dl.strem.io/server/v4.24.0/desktop/server.js' '431c914f621ce945dfd5384232cb85705f27e53e7ad931c2e18a967dfcdae52b' (Join-Path $dir 'server.js')
         }
         'tizen' {
             $sdk = if ($env:TIZEN_STUDIO) { $env:TIZEN_STUDIO } else { 'C:\tizen-studio' }

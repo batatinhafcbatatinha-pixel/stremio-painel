@@ -27,7 +27,7 @@ pub static DEPS: [Dep; 8] = [
     Dep { id: "livetv", name: "Pacotes npm", used_by: "Live TV", detail: "Node.js · npm", project: Some("stremio-livetv"), dir: "stremio-livetv/node_modules", marker: "" },
     Dep { id: "tv-app", name: "Pacotes do app da TV", used_by: "Instalar na TV", detail: "Frontend do stremio-tv", project: Some("stremio-tv"), dir: "stremio-tv/node_modules", marker: "webpack/bin/webpack.js" },
     Dep { id: "webos", name: "CLI LG webOS (ares)", used_by: "Instalar na TV", detail: "@webos-tools/cli via npm", project: None, dir: "stremio-tv-tools/node_modules", marker: ".bin/ares-install.cmd" },
-    Dep { id: STREAMING, name: "Servidor de streaming", used_by: "Streaming", detail: "server.js 4.23.0 (dl.strem.io) + FFmpeg 9.1 · SHA-256 conferido", project: None, dir: "stremio-streaming-server", marker: "server.js" },
+    Dep { id: STREAMING, name: "Servidor de streaming", used_by: "Streaming", detail: "server.js 4.24.0 (dl.strem.io) + FFmpeg 9.1 · SHA-256 conferido", project: None, dir: "stremio-streaming-server", marker: "server.js" },
     Dep { id: TIZEN, name: "CLI Samsung Tizen", used_by: "Instalar na TV", detail: "Tizen Studio 6.1 web-cli · download.tizen.org", project: None, dir: "", marker: "tools/ide/bin/tizen.bat" },
 ];
 

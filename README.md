@@ -41,6 +41,6 @@ A torrent needs a streaming server, which downloads the pieces and hands the vid
 - **TV server:** ships inside the LG app and runs on the TV itself. No PC needed, but it is slower and has no ffmpeg: no scene strip, no X-Ray and no converting formats the TV can't play.
 - **PC server:** the panel's **Streaming** (port 11470). It has all of that and is faster; the PC must stay on.
 
-For the PC server, download **Servidor de streaming** under Dependências: Stremio's official `server.js` (4.23.0, from dl.strem.io) with FFmpeg 9.1, both checked by SHA-256. It runs on the PC's Node; the Stremio desktop is not needed. When stremio-mobile is cloned, the panel applies the phone server's tuning: speed limits give way when the player runs short of video, and a late block the player waits on is asked again from another peer. Subgen uses the same FFmpeg.
+For the PC server, download **Servidor de streaming** under Dependências: Stremio's official `server.js` (4.24.0, from dl.strem.io) with FFmpeg 9.1, both checked by SHA-256. It runs on the PC's Node; the Stremio desktop is not needed. When stremio-mobile is cloned, the panel applies the phone server's tuning: speed limits give way when the player runs short of video, and a late block the player waits on is asked again from another peer. Subgen uses the same FFmpeg.
 
 The PC's address comes filled in on the TV app when the panel installs it. If the Stremio desktop is open, it already holds port 11470 and serves the TV just the same.
