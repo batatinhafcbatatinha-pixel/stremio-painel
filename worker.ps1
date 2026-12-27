@@ -292,10 +292,18 @@ switch ($Action) {
 
         Write-Host "[webOS] Building application..."
 
-        node scripts/build-webos.js
-        Check
-
-        $pkg = @(Get-ChildItem 'dist-webos/*.ipk')
+        # The 2018-2019 LGs (webOS 4) need a lighter package of their own.
+        $system = ares-device --system-info --device $alias | Out-String
+        if ($system -match '(?m)^\s*sdkVersion\s*:\s*4\.') {
+            Write-Host "[webOS] webOS 4 TV: using its lighter package."
+            node scripts/build-webos.js --webos4
+            Check
+            $pkg = @(Get-ChildItem 'dist-webos4/*.ipk')
+        } else {
+            node scripts/build-webos.js
+            Check
+            $pkg = @(Get-ChildItem 'dist-webos/*.ipk')
+        }
 
         if ($pkg.Count -ne 1) {
             throw 'Expected a single IPK'
