@@ -16,7 +16,7 @@ In Settings, pick the folder where the fork's repositories live (or set `STREMIO
 ## What it does
 
 - **Overview:** start, stop and watch the local services, with the status of each port.
-- **Install on a TV:** LG webOS (IP and Developer Mode passphrase) or Samsung Tizen (IP and signing profile).
+- **Install on a TV:** LG webOS (IP and Developer Mode passphrase) or Samsung Tizen (IP and signing profile). On 2018 and 2019 LGs (webOS 4) it makes and installs their lighter package by itself.
 - **Build packages:** the Android APK and the portable Windows zip of the native app.
 - **Stremio account:** sign in and install the local addons (Torrentio, Subgen, Live TV and others), with the state of each server and addon. If the PC's IP changes, syncing replaces the old address of the same addon instead of leaving a dead copy in the account.
 - **Dependencies:** disk size, download and removal of each service's dependencies (npm, Rust builds, Subgen's `.venv`), the TV app, LG's webOS CLI and Samsung's Tizen CLI.
@@ -36,10 +36,10 @@ Two addons come from the same server on port 7000: **Torrentio Fork** and **Torr
 
 ## Playing torrents on the TV
 
-A torrent needs a streaming server, which downloads the pieces and hands the video to the player. The TV app lets you choose, in Settings › Streaming server:
+A torrent needs a streaming server, which downloads the pieces and hands the video to the player. The TV app lets you choose, in Settings › Where torrents download:
 
-- **TV server:** ships inside the LG app and runs on the TV itself. No PC needed, but it is slower and has no ffmpeg: no scene strip, no X-Ray and no converting formats the TV can't play.
-- **PC server:** the panel's **Streaming** (port 11470). It has all of that and is faster; the PC must stay on.
+- **TV server:** ships inside the app, on LG and Samsung, and runs on the TV itself. No PC needed, but it is slower and doesn't convert formats the TV can't play. Recent TVs make the scene strip, X-Ray and subtitle timing by themselves; older ones go without.
+- **PC server:** the panel's **Streaming** (port 11470). It converts formats, makes the scene strip for older TVs too, except the 2018 and 2019 LGs (X-Ray needs Subgen) and is faster; the PC must stay on.
 
 For the PC server, download **Servidor de streaming** under Dependências: Stremio's official `server.js` (4.24.0, from dl.strem.io) with FFmpeg 9.1, both checked by SHA-256. It runs on the PC's Node; the Stremio desktop is not needed. When stremio-mobile is cloned, the panel applies the phone server's tuning: speed limits give way when the player runs short of video, and a late block the player waits on is asked again from another peer. Subgen uses the same FFmpeg.
 
