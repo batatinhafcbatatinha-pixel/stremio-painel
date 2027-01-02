@@ -550,7 +550,7 @@ impl App {
                         Stroke::NONE,
                     ));
                     ui.vertical(|ui| {
-                        text(ui, "Stremio", 21., INK);
+                        title(ui, "Stremio", 20.);
                         text(ui, "Painel local", SMALL, MUTED);
                     });
                 });
@@ -583,81 +583,116 @@ impl App {
         let can_start = SERVICES.iter().any(|s| !self.is_running(s.0) && self.available(s.1));
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                text(ui, "Servidores", TITLE, INK);
-                text(ui, format!("{} de {} online", self.online_count(), SERVICES.len()), TEXT, BODY);
+                let heading = match self.online_count() {
+                    0 => "Nenhum servidor ligado".to_owned(),
+                    1 => "1 servidor ligado".to_owned(),
+                    n if n == SERVICES.len() => "Tudo ligado".to_owned(),
+                    n => format!("{n} de {} servidores ligados", SERVICES.len()),
+                };
+                title(ui, heading, TITLE);
+                if self.host.is_empty() {
+                    text(ui, "Este PC está sem rede: a TV não vai encontrar os servidores.", TEXT, AMBER);
+                } else {
+                    text(ui, format!("A TV e o celular encontram este PC em {}", self.host), TEXT, MUTED);
+                }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let reason = (!can_start).then_some("Nenhum servidor disponível para iniciar");
-                if button_ex(ui, "Iniciar todos", Tone::Primary, 0., reason).clicked() {
+                if can_start && button_ex(ui, "Ligar todos", Tone::Primary, 0., None).clicked() {
                     self.start_all(false);
                 }
-                let reason = (!any_running).then_some("Nenhum servidor em execução");
-                if button_ex(ui, "Parar todos", Tone::Danger, 0., reason).clicked() {
+                if any_running && button_ex(ui, "Desligar todos", Tone::Secondary, 0., None).clicked() {
                     self.stop_all();
                 }
             });
         });
-        ui.add_space(14.);
-        service_row(ui, true, |ui, col| {
-            text(ui, ["Serviço", "Porta", "Estado", "Ação"][col], SMALL, MUTED);
-        });
-        for (key, folder, port, desc) in SERVICES {
-            let present = self.available(folder);
-            let cloning = !present && !folder.is_empty() && self.is_running(&format!("clone:{folder}"));
-            let (status, color) = if self.is_running(key) || present {
-                self.status(key)
-            } else if cloning {
-                ("Baixando…", PURPLE)
-            } else {
-                ("Ausente", MUTED)
-            };
-            let status = status.to_owned();
-            service_row(ui, false, |ui, col| match col {
-                0 => {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.;
-                        text(ui, key, 16., INK);
-                        text_truncated(ui, desc, SMALL, MUTED);
-                    });
-                }
-                1 => { ui.label(RichText::new(port.to_string()).monospace().size(TEXT).color(BODY)); }
-                2 => {
-                    if status == "Falhou" {
-                        if ui.link(RichText::new("Ver falha").color(RED)).clicked() {
-                            self.log_filter = key.to_owned();
-                            self.page = Page::Activity;
-                        }
-                    } else {
-                        badge(ui, &status, color);
-                    }
-                }
-                _ => {
-                    if self.is_running(key) {
-                        self.controls(ui, key, None);
-                    } else if present {
-                        if button_ex(ui, "Iniciar", Tone::Secondary, 96., None).clicked() {
-                            self.start(key);
-                        }
-                    } else if folder.is_empty() {
-                        if button_ex(ui, "Preparar", Tone::Secondary, 96., None).clicked() {
-                            self.page = Page::Deps;
-                        }
-                    } else if cloning {
-                        ui.spinner();
-                    } else {
-                        self.clone_control(ui, folder);
-                    }
-                }
-            });
+        ui.add_space(16.);
+        let gap = 12.;
+        // Os cartões dividem a altura livre, sem empurrar a última linha para fora da janela.
+        let height = ((ui.clip_rect().bottom() - ui.cursor().top() - gap * 2. - 56.) / 3.).clamp(SERVICE_CARD, 126.);
+        let (area, _) = ui.allocate_exact_size(
+            vec2(ui.available_width(), height * 3. + gap * 2.),
+            Sense::hover(),
+        );
+        let card = vec2((area.width() - gap) / 2., height);
+        for (i, (key, folder, port, desc)) in SERVICES.into_iter().enumerate() {
+            let cell = vec2((i % 2) as f32 * (card.x + gap), (i / 2) as f32 * (card.y + gap));
+            self.service(ui, Rect::from_min_size(area.min + cell, card), key, folder, port, desc);
         }
-        ui.add_space(10.);
+        ui.add_space(12.);
         let found = PROJECTS.iter().filter(|p| self.root.join(p).is_dir()).count();
         ui.horizontal(|ui| {
-            text(ui, format!("{found} de {} projetos", PROJECTS.len()), SMALL, MUTED);
+            text(ui, format!("{found} de {} projetos baixados", PROJECTS.len()), SMALL, MUTED);
             if ui.link("Gerenciar projetos").on_hover_text(self.root.display().to_string()).clicked() {
                 self.page = Page::Settings;
             }
         });
+    }
+    fn service(&mut self, ui: &mut Ui, rect: Rect, key: &'static str, folder: &str, port: u16, desc: &str) {
+        let running = self.is_running(key);
+        let present = self.available(folder);
+        let cloning = !present && !folder.is_empty() && self.is_running(&format!("clone:{folder}"));
+        let failed = !running && self.status(key).0 == "Falhou";
+        let online = self.status(key).0 == "Online";
+        let kind = match key {
+            "Dublantio" => Glyph::Dub,
+            "Torrentio" => Glyph::Search,
+            "Subgen" => Glyph::Captions,
+            "Live TV" => Glyph::Antenna,
+            "TV 2008-2016" => Glyph::OldTv,
+            _ => Glyph::Play,
+        };
+        // Uma ação por cartão; aplicada depois de desenhar.
+        let (mut toggle, mut clone) = (false, false);
+        let page = std::cell::Cell::new(None);
+        service_card(
+            ui,
+            rect,
+            (kind, key, desc),
+            online,
+            |ui| {
+                if running || present {
+                    toggle = switch(ui, key, running, running && !online).clicked();
+                } else if folder.is_empty() {
+                    if button_ex(ui, "Preparar", Tone::Secondary, 0., None).clicked() {
+                        page.set(Some(Page::Deps));
+                    }
+                } else if !cloning {
+                    let label = if self.git_available { "Clonar" } else { "Baixar" };
+                    clone = button_ex(ui, label, Tone::Secondary, 0., None).clicked();
+                }
+            },
+            |ui| {
+                let (label, color) = match (online, running, failed) {
+                    (true, ..) => ("Ligado", GREEN),
+                    (_, true, _) => ("Ligando…", PURPLE),
+                    (.., true) => ("Falhou", RED),
+                    _ if cloning => ("Baixando…", PURPLE),
+                    _ if !present => ("Não instalado", AMBER),
+                    _ => ("Desligado", MUTED),
+                };
+                badge(ui, label, color);
+                if failed && ui.link(RichText::new("Ver o motivo").size(SMALL).color(RED)).clicked() {
+                    page.set(Some(Page::Activity));
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    text(ui, format!("porta {port}"), SMALL, if online { BODY } else { MUTED });
+                });
+            },
+        );
+        if toggle && running {
+            self.stop(key);
+        } else if toggle {
+            self.start(key);
+        }
+        if clone {
+            self.start(&format!("clone:{folder}"));
+        }
+        if let Some(page) = page.get() {
+            if page == Page::Activity {
+                self.log_filter = key.to_owned();
+            }
+            self.page = page;
+        }
     }
     /// Motivo para não instalar ainda, ou `None` quando o formulário está pronto.
     fn tv_blocker(&self) -> Option<&'static str> {
@@ -1361,9 +1396,10 @@ fn main() -> eframe::Result<()> {
         Box::new(|cc| {
             let mut style = (*cc.egui_ctx.style()).clone();
             cc.egui_ctx.set_theme(ThemePreference::Dark);
+            cc.egui_ctx.set_fonts(fonts());
             style.visuals = Visuals::dark();
             style.visuals.panel_fill = BG;
-            style.visuals.override_text_color = Some(Color32::from_rgb(230, 232, 245));
+            style.visuals.override_text_color = Some(BODY);
             style.spacing.item_spacing = vec2(10., 7.);
             style.visuals.extreme_bg_color = FIELD;
             style.visuals.faint_bg_color = CARD;

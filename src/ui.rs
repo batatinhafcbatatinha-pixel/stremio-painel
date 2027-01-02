@@ -3,18 +3,18 @@
 use eframe::egui::*;
 
 // Paleta
-pub const BG: Color32 = Color32::from_rgb(17, 19, 23);
-pub const SIDEBAR: Color32 = Color32::from_rgb(24, 26, 31);
-pub const CARD: Color32 = Color32::from_rgb(27, 30, 36);
-pub const RAISED: Color32 = Color32::from_rgb(43, 47, 56);
-pub const LINE: Color32 = Color32::from_rgb(53, 58, 68);
-pub const FIELD: Color32 = Color32::from_rgb(13, 15, 22);
-pub const INK: Color32 = Color32::from_rgb(241, 243, 250);
-pub const BODY: Color32 = Color32::from_rgb(208, 212, 226);
-pub const MUTED: Color32 = Color32::from_rgb(166, 173, 190);
-pub const PLACEHOLDER: Color32 = Color32::from_rgb(124, 131, 150);
-pub const PURPLE: Color32 = Color32::from_rgb(182, 166, 255);
-pub const BRAND: Color32 = Color32::from_rgb(99, 76, 200);
+pub const BG: Color32 = Color32::from_rgb(17, 14, 27);
+pub const SIDEBAR: Color32 = Color32::from_rgb(23, 19, 36);
+pub const CARD: Color32 = Color32::from_rgb(32, 27, 49);
+pub const RAISED: Color32 = Color32::from_rgb(51, 44, 77);
+pub const LINE: Color32 = Color32::from_rgb(58, 51, 84);
+pub const FIELD: Color32 = Color32::from_rgb(13, 10, 21);
+pub const INK: Color32 = Color32::from_rgb(245, 242, 252);
+pub const BODY: Color32 = Color32::from_rgb(214, 208, 230);
+pub const MUTED: Color32 = Color32::from_rgb(171, 163, 196);
+pub const PLACEHOLDER: Color32 = Color32::from_rgb(139, 131, 166);
+pub const PURPLE: Color32 = Color32::from_rgb(186, 168, 255);
+pub const BRAND: Color32 = Color32::from_rgb(112, 78, 224);
 pub const GREEN: Color32 = Color32::from_rgb(108, 217, 171);
 pub const RED: Color32 = Color32::from_rgb(255, 128, 142);
 pub const AMBER: Color32 = Color32::from_rgb(245, 190, 92);
@@ -26,6 +26,31 @@ pub const H2: f32 = 18.;
 pub const TEXT: f32 = 14.;
 pub const SMALL: f32 = 13.;
 pub const CAPTION: f32 = 12.;
+
+/// Segoe UI, a letra do Windows, com a semibold para títulos. Sem ela, a do egui.
+pub fn fonts() -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+    let dir = std::env::var_os("WINDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| "C:\\Windows".into())
+        .join("Fonts");
+    let fallback = fonts.families[&FontFamily::Proportional].clone();
+    for (family, file) in [(FontFamily::Proportional, "segoeui.ttf"), (strong(), "seguisb.ttf")] {
+        let mut names = fallback.clone();
+        if let Ok(bytes) = std::fs::read(dir.join(file)) {
+            fonts.font_data.insert(file.into(), std::sync::Arc::new(FontData::from_owned(bytes)));
+            names.insert(0, file.into());
+        }
+        fonts.families.insert(family, names);
+    }
+    fonts
+}
+pub fn strong() -> FontFamily {
+    FontFamily::Name("strong".into())
+}
+pub fn title(ui: &mut Ui, s: impl Into<String>, size: f32) {
+    ui.label(RichText::new(s.into()).size(size).family(strong()).color(INK));
+}
 
 /// Mistura duas cores (t = 0 devolve `a`, t = 1 devolve `b`).
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -43,7 +68,7 @@ pub fn text_truncated(ui: &mut Ui, s: &str, size: f32, color: Color32) {
 }
 
 pub fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
-    text(ui, title, TITLE, INK);
+    self::title(ui, title, TITLE);
     ui.add_space(2.);
     text(ui, subtitle, TEXT, MUTED);
     ui.add_space(14.);
@@ -76,25 +101,133 @@ pub fn card(ui: &mut Ui, f: impl FnOnce(&mut Ui)) -> Rect {
         .rect
 }
 
-/// Colunas fixas para controles e porta. O nome recebe a largura restante.
-pub fn service_row(ui: &mut Ui, header: bool, mut cell: impl FnMut(&mut Ui, usize)) {
-    let width = ui.available_width();
-    let height = if header { 32. } else { 60. };
-    let (row, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    if header {
-        ui.painter().rect_filled(row, 4, CARD);
-    } else {
-        ui.painter().hline(row.x_range(), row.bottom(), Stroke::new(1., LINE));
+/// O que cada servidor entrega, desenhado no cartão dele.
+#[derive(Clone, Copy)]
+pub enum Glyph {
+    Dub,
+    Search,
+    Captions,
+    Antenna,
+    OldTv,
+    Play,
+}
+
+fn glyph(p: &Painter, c: Pos2, kind: Glyph, color: Color32) {
+    let st = Stroke::new(2_f32, color);
+    let at = |x: f32, y: f32| c + vec2(x, y);
+    let frame = |a: Pos2, b: Pos2, round: u8| {
+        p.rect_stroke(Rect::from_min_max(a, b), round, st, StrokeKind::Middle);
+    };
+    match kind {
+        Glyph::Dub => {
+            // Microfone de estúdio.
+            frame(at(-4.5, -12.), at(4.5, 3.), 5);
+            let arc = (0..=16)
+                .map(|i| {
+                    let t = std::f32::consts::PI * i as f32 / 16.;
+                    at(0., -1.) + vec2(t.cos(), t.sin()) * 9.
+                })
+                .collect();
+            p.add(Shape::line(arc, st));
+            p.line_segment([at(0., 8.), at(0., 12.)], st);
+            p.line_segment([at(-5., 12.), at(5., 12.)], st);
+        }
+        Glyph::Search => {
+            p.circle_stroke(at(-2., -2.), 8., st);
+            p.line_segment([at(4., 4.), at(11., 11.)], st);
+        }
+        Glyph::Captions => {
+            frame(at(-12., -9.), at(12., 9.), 3);
+            p.line_segment([at(-7., 0.), at(-1., 0.)], st);
+            p.line_segment([at(3., 0.), at(7., 0.)], st);
+            p.line_segment([at(-7., 4.5), at(4., 4.5)], st);
+        }
+        Glyph::Antenna => {
+            p.circle_filled(at(0., -3.), 2.5, color);
+            p.line_segment([at(0., -3.), at(0., 12.)], st);
+            for radius in [7., 12.] {
+                for side in [0., std::f32::consts::PI] {
+                    let arc = (0..=10)
+                        .map(|i| {
+                            let t = side - 0.7 + 1.4 * i as f32 / 10.;
+                            at(0., -3.) + vec2(t.cos(), t.sin()) * radius
+                        })
+                        .collect();
+                    p.add(Shape::line(arc, st));
+                }
+            }
+        }
+        Glyph::OldTv => {
+            frame(at(-12., -5.), at(12., 11.), 4);
+            frame(at(-8., -1.5), at(4., 7.5), 2);
+            p.circle_filled(at(8., 1.), 1.5, color);
+            p.circle_filled(at(8., 5.5), 1.5, color);
+            p.line_segment([at(0., -5.), at(-6., -12.)], st);
+            p.line_segment([at(0., -5.), at(6., -12.)], st);
+        }
+        Glyph::Play => {
+            p.add(Shape::convex_polygon(vec![at(-7., -10.), at(11., 0.), at(-7., 10.)], color, Stroke::NONE));
+        }
     }
-    let mut x = row.left() + 12.;
-    for (col, w) in [width - 326., 70., 106., 96.].into_iter().enumerate() {
-        let rect = Rect::from_min_size(pos2(x, row.top()), vec2(w, height));
-        ui.scope_builder(
-            UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)),
-            |ui| cell(ui, col),
-        );
-        x += w + 10.;
+}
+
+pub const SERVICE_CARD: f32 = 116.;
+
+/// Cartão de um servidor: aceso quando está no ar. `control` desenha a chave ou o botão à direita
+/// e `state` a linha de baixo.
+pub fn service_card(
+    ui: &mut Ui,
+    rect: Rect,
+    (kind, name, about): (Glyph, &str, &str),
+    on: bool,
+    control: impl FnOnce(&mut Ui),
+    state: impl FnOnce(&mut Ui),
+) {
+    let p = ui.painter().clone();
+    let fill = if on { mix(CARD, BRAND, 0.34) } else { CARD };
+    p.rect_filled(rect, 12, fill);
+    if on {
+        p.rect_stroke(rect, 12, Stroke::new(1_f32, mix(fill, PURPLE, 0.45)), StrokeKind::Inside);
     }
+    let tile = Rect::from_min_size(rect.min + vec2(16., 16.), vec2(48., 48.));
+    p.rect_filled(tile, 10, if on { BRAND } else { RAISED });
+    glyph(&p, tile.center(), kind, if on { INK } else { MUTED });
+    let text_area = Rect::from_min_max(pos2(tile.right() + 14., tile.top()), pos2(rect.right() - 16., tile.bottom()));
+    let side = Rect::from_min_max(text_area.min, text_area.max);
+    ui.scope_builder(UiBuilder::new().max_rect(side).layout(Layout::right_to_left(Align::Center)), |ui| {
+        control(ui);
+        ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
+            ui.spacing_mut().item_spacing.y = 1.;
+            ui.add_space(2.);
+            title(ui, name, 17.);
+            text_truncated(ui, about, SMALL, if on { BODY } else { MUTED });
+        });
+    });
+    let line = Rect::from_min_max(pos2(rect.left() + 16., rect.bottom() - 42.), rect.max - vec2(16., 12.));
+    ui.scope_builder(UiBuilder::new().max_rect(line).layout(Layout::left_to_right(Align::Center)), state);
+}
+
+/// Chave liga/desliga. `busy` marca um servidor que ainda não respondeu na porta.
+pub fn switch(ui: &mut Ui, label: &str, on: bool, busy: bool) -> Response {
+    let (area, response) = ui.allocate_exact_size(vec2(48., 32.), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, label));
+    let rect = Rect::from_center_size(area.center(), vec2(46., 26.));
+    let fill = match (on, busy) {
+        (true, true) => mix(CARD, GREEN, 0.35),
+        (true, false) => mix(GREEN, Color32::BLACK, 0.25),
+        _ => FIELD,
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 13, if response.hovered() { mix(fill, Color32::WHITE, 0.1) } else { fill });
+    if !on {
+        p.rect_stroke(rect, 13, Stroke::new(1.5_f32, PLACEHOLDER), StrokeKind::Inside);
+    }
+    let x = if on { rect.right() - 13. } else { rect.left() + 13. };
+    p.circle_filled(pos2(x, rect.center().y), if on { 9.5 } else { 7.5 }, if on { INK } else { MUTED });
+    if response.has_focus() {
+        p.rect_stroke(rect, 13, Stroke::new(2_f32, PURPLE), StrokeKind::Outside);
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// Título de cartão com um selo opcional à direita.
@@ -150,7 +283,7 @@ pub fn button_ex(
     };
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), FontId::proportional(TEXT), color);
+        .layout_no_wrap(label.to_owned(), FontId::new(TEXT, strong()), color);
     let size = vec2((galley.size().x + 32.).max(min_width), 38.);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, mut response) = ui.allocate_exact_size(size, sense);
@@ -171,9 +304,9 @@ pub fn button_ex(
             base
         };
         let painter = ui.painter();
-        painter.rect_filled(rect, 5, fill);
+        painter.rect_filled(rect, 8, fill);
         if response.has_focus() {
-            painter.rect_stroke(rect, 5, Stroke::new(2_f32, PURPLE), StrokeKind::Outside);
+            painter.rect_stroke(rect, 8, Stroke::new(2_f32, PURPLE), StrokeKind::Outside);
         }
         painter.galley(rect.center() - galley.size() / 2., galley, color);
     }
@@ -193,16 +326,16 @@ pub fn option_tile(ui: &mut Ui, title: &str, subtitle: &str, selected: bool) -> 
     });
     let hovered = response.hovered();
     let fill = if selected {
-        Color32::from_rgb(44, 41, 60)
+        Color32::from_rgb(52, 40, 96)
     } else if hovered {
-        Color32::from_rgb(22, 25, 36)
+        Color32::from_rgb(26, 21, 41)
     } else {
         FIELD
     };
     let stroke = if selected || response.has_focus() {
         PURPLE
     } else if hovered {
-        Color32::from_rgb(78, 84, 106)
+        Color32::from_rgb(98, 88, 134)
     } else {
         LINE
     };
@@ -215,7 +348,7 @@ pub fn option_tile(ui: &mut Ui, title: &str, subtitle: &str, selected: bool) -> 
         p.circle_filled(dot, 4., PURPLE);
     }
     let x = rect.left() + 48.;
-    p.text(pos2(x, rect.center().y - 10.), Align2::LEFT_CENTER, title, FontId::proportional(16.), INK);
+    p.text(pos2(x, rect.center().y - 10.), Align2::LEFT_CENTER, title, FontId::new(16., strong()), INK);
     p.text(pos2(x, rect.center().y + 11.), Align2::LEFT_CENTER, subtitle, FontId::proportional(SMALL), MUTED);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
@@ -338,19 +471,19 @@ pub fn nav_item(
     let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), Sense::click());
     response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, title));
     let bg = if selected {
-        Color32::from_rgb(50, 47, 68)
+        Color32::from_rgb(54, 42, 98)
     } else if response.hovered() {
-        Color32::from_rgb(33, 37, 50)
+        Color32::from_rgb(37, 31, 57)
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(r, 5, bg);
+    ui.painter().rect_filled(r, 8, bg);
     if selected {
         ui.painter()
             .rect_filled(Rect::from_min_size(r.min + vec2(0., 9.), vec2(3., 26.)), 2, PURPLE);
     }
     if response.has_focus() {
-        ui.painter().rect_stroke(r, 5, Stroke::new(1.5_f32, PURPLE), StrokeKind::Inside);
+        ui.painter().rect_stroke(r, 8, Stroke::new(1.5_f32, PURPLE), StrokeKind::Inside);
     }
     ui.scope_builder(
         UiBuilder::new()
